@@ -295,8 +295,8 @@
     // =========================================================================
     const DEFAULT_CLOUD_DB_URL = "";
 
-    // 한 판당 떨어지는 선물 목표 개수
-    const GIFTS_PER_STAGE = 20;
+    // 한 판당 전체 블럭 수의 1/2에서 선물 드롭
+    const GIFT_BRICK_RATIO = 0.5;
 
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       window.addEventListener('load', () => {
@@ -926,7 +926,7 @@
     let balls = [];
     let currentSpeed = 0;
     let ballRadius = 8;
-    const MAX_BALLS = 96;
+    const MAX_BALLS = 8;
 
     let bricks = [];
     let gifts = [];
@@ -937,14 +937,10 @@
     const keys = { left: false, right: false };
 
     const GIFT_TYPES = [
-      { id: 'x2',   label: 'x2',     desc: '공 x2!',           color: '#00E5FF', weight: 26 },
-      { id: 'x4',   label: 'x4',     desc: '공 x4!',           color: '#00E676', weight: 18 },
-      { id: 'x8',   label: 'x8',     desc: '공 x8 폭발!',      color: '#FF9100', weight: 10 },
-      { id: 'x16',  label: 'x16',    desc: '공 x16 대폭발!',   color: '#FF4081', weight: 5  },
-      { id: 'x32',  label: 'x32',    desc: '공 x32 잭팟!!',    color: '#FFD700', weight: 3  },
-      { id: 'W2',   label: 'BAR×2',  desc: '슬라이더 2배!',    color: '#40C4FF', weight: 18 },
-      { id: 'W3',   label: 'BAR×3',  desc: '슬라이더 3배!',    color: '#CE93D8', weight: 12 },
-      { id: 'FULL', label: 'FULL!',  desc: '슬라이더 화면 꽉참!', color: '#FFF176', weight: 8  }
+      { id: 'x2',   label: 'x2',     desc: '공 x2!',             color: '#00E5FF', weight: 40 },
+      { id: 'W2',   label: 'BAR×2',  desc: '슬라이더 2배!',       color: '#40C4FF', weight: 28 },
+      { id: 'W3',   label: 'BAR×3',  desc: '슬라이더 3배!',       color: '#CE93D8', weight: 20 },
+      { id: 'FULL', label: 'FULL!',  desc: '슬라이더 화면 꽉참!', color: '#FFF176', weight: 12 }
     ];
     const TOTAL_GIFT_WEIGHT = GIFT_TYPES.reduce((s, g) => s + g.weight, 0);
 
@@ -1088,13 +1084,13 @@
     };
 
     function assignStageGifts(brickArray) {
-      // Exactly GIFTS_PER_STAGE (20) randomly chosen bricks per stage drop gifts!
+      // Assign gifts to half (1/2) of the stage's bricks randomly
       const indices = brickArray.map((_, i) => i);
       for (let i = indices.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [indices[i], indices[j]] = [indices[j], indices[i]];
       }
-      const count = Math.min(GIFTS_PER_STAGE, brickArray.length);
+      const count = Math.max(1, Math.round(brickArray.length * GIFT_BRICK_RATIO));
       for (let k = 0; k < count; k++) {
         brickArray[indices[k]].hasGift = true;
       }
@@ -1290,10 +1286,6 @@
       shakeTime = 0.08;
 
       if (gift.id === 'x2') multiplyBalls(2);
-      else if (gift.id === 'x4') multiplyBalls(4);
-      else if (gift.id === 'x8') multiplyBalls(8);
-      else if (gift.id === 'x16') multiplyBalls(16);
-      else if (gift.id === 'x32') multiplyBalls(32);
       else if (gift.id === 'W2') {
         paddle.targetW = Math.min(width, paddle.baseW * 2);
         paddle.buffLabel = 'BAR x2';

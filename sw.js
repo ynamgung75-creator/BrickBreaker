@@ -1,4 +1,4 @@
-const CACHE_NAME = 'brickbreaker-v5';
+const CACHE_NAME = 'brickbreaker-v6';
 const ASSETS = [
   './',
   './index.html',
