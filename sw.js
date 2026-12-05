@@ -1,4 +1,4 @@
-const CACHE_NAME = 'brickbreaker-v2';
+const CACHE_NAME = 'brickbreaker-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -22,7 +22,13 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.url.includes('open-meteo.com') || e.request.url.includes('rss2json.com') || e.request.url.includes('allorigins.win')) {
+  const url = e.request.url;
+  if (
+    url.includes('open-meteo.com') ||
+    url.includes('rss2json.com') ||
+    url.includes('firebasedatabase.app') ||
+    url.includes('firebaseio.com')
+  ) {
     e.respondWith(fetch(e.request).catch(() => new Response('{}')));
     return;
   }
