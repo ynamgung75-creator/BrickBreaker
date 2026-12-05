@@ -682,23 +682,57 @@
       return { desc: '구름많음', type: 'cloudy', icon: '⛅' };
     }
 
+    let weatherUpdatedAt = '';
+    let newsUpdatedAt = '';
+    let isNewsLive = false;
+
+    function getNowHHMM() {
+      const d = new Date();
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+
+    async function fetchSingleCityWeather(lat, lon) {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=Asia%2FSeoul&_t=${Date.now()}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data && data.current ? data.current : null;
+    }
+
     async function fetchLiveWeather() {
       try {
-        const url = 'https://api.open-meteo.com/v1/forecast?latitude=37.3617,37.8813&longitude=126.9352,127.7298&current=temperature_2m,weather_code&timezone=Asia%2FSeoul';
-        const res = await fetch(url);
-        const data = await res.json();
-        if (Array.isArray(data) && data.length >= 2) {
-          const g = data[0].current;
-          const c = data[1].current;
-          if (g) {
-            const info = decodeWMO(g.weather_code);
-            weatherState.gunpo = { name: '군포', temp: Math.round(g.temperature_2m), code: g.weather_code, desc: info.desc, icon: info.icon, type: info.type, loaded: true };
-          }
-          if (c) {
-            const info = decodeWMO(c.weather_code);
-            weatherState.chuncheon = { name: '춘천', temp: Math.round(c.temperature_2m), code: c.weather_code, desc: info.desc, icon: info.icon, type: info.type, loaded: true };
-          }
+        const [g, c] = await Promise.all([
+          fetchSingleCityWeather(37.3617, 126.9352),
+          fetchSingleCityWeather(37.8813, 127.7298)
+        ]);
+        let ok = false;
+        if (g) {
+          const info = decodeWMO(g.weather_code);
+          weatherState.gunpo = {
+            name: '군포',
+            temp: Math.round(g.temperature_2m),
+            code: g.weather_code,
+            desc: info.desc,
+            icon: info.icon,
+            type: info.type,
+            loaded: true
+          };
+          ok = true;
         }
+        if (c) {
+          const info = decodeWMO(c.weather_code);
+          weatherState.chuncheon = {
+            name: '춘천',
+            temp: Math.round(c.temperature_2m),
+            code: c.weather_code,
+            desc: info.desc,
+            icon: info.icon,
+            type: info.type,
+            loaded: true
+          };
+          ok = true;
+        }
+        if (ok) weatherUpdatedAt = getNowHHMM();
       } catch (e) {}
     }
 
@@ -735,20 +769,62 @@
       "내년 최저임금 및 근로기준 변화 안내, 사업장 사전 준비 당부"
     ];
 
+    function parseRssXmlTitles(xmlText) {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(xmlText, 'text/xml');
+      const items = Array.from(doc.querySelectorAll('item > title'));
+      return items
+        .map((el) => (el.textContent || '').replace(/\s+-\s+[^-]+$/, '').trim())
+        .filter((t) => t.length > 6);
+    }
+
     async function fetchLiveNews() {
+      const googleRss = 'https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko';
+      const encoded = encodeURIComponent(googleRss);
+      let liveTitles = [];
+
+      // 1st: rss2json
       try {
-        const rssUrl = encodeURIComponent('https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko');
-        const res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${rssUrl}`);
-        const data = await res.json();
-        if (data && data.status === 'ok' && Array.isArray(data.items) && data.items.length >= 6) {
-          const liveTitles = data.items
-            .map((it) => (it.title || '').replace(/\s+-\s+[^-]+$/, '').trim())
-            .filter((t) => t.length > 6);
-          if (liveTitles.length >= 6) {
-            newsHeadlines = [...liveTitles, ...newsHeadlines];
+        const res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${encoded}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.status === 'ok' && Array.isArray(data.items)) {
+            liveTitles = data.items
+              .map((it) => (it.title || '').replace(/\s+-\s+[^-]+$/, '').trim())
+              .filter((t) => t.length > 6);
           }
         }
       } catch (e) {}
+
+      // 2nd fallback: allorigins XML proxy
+      if (liveTitles.length < 3) {
+        try {
+          const res = await fetch(`https://api.allorigins.win/raw?url=${encoded}`, { cache: 'no-store' });
+          if (res.ok) {
+            const xmlText = await res.text();
+            liveTitles = parseRssXmlTitles(xmlText);
+          }
+        } catch (e) {}
+      }
+
+      // 3rd fallback: corsproxy XML proxy
+      if (liveTitles.length < 3) {
+        try {
+          const res = await fetch(`https://corsproxy.io/?${encoded}`, { cache: 'no-store' });
+          if (res.ok) {
+            const xmlText = await res.text();
+            liveTitles = parseRssXmlTitles(xmlText);
+          }
+        } catch (e) {}
+      }
+
+      if (liveTitles.length >= 3) {
+        // Deduplicate & prioritize real-time headlines
+        const unique = Array.from(new Set(liveTitles));
+        newsHeadlines = unique.length >= 30 ? unique : [...unique, ...newsHeadlines];
+        isNewsLive = true;
+        newsUpdatedAt = getNowHHMM();
+      }
     }
 
     function getStageNews(lv) {
@@ -760,17 +836,36 @@
       ];
     }
 
-    const bgClouds = Array.from({ length: 6 }, (_, i) => ({
-      x: Math.random() * 520,
-      y: 40 + i * 38 + Math.random() * 20,
-      r: 32 + Math.random() * 28,
-      speed: 8 + Math.random() * 14
+    // Independent weather particles for Gunpo (left half) and Chuncheon (right half)
+    const bgCloudsLeft = Array.from({ length: 4 }, (_, i) => ({
+      x: Math.random() * 260,
+      y: 55 + i * 48 + Math.random() * 20,
+      r: 26 + Math.random() * 22,
+      speed: 7 + Math.random() * 11
     }));
-    const bgPrecip = Array.from({ length: 55 }, () => ({
-      x: Math.random() * 520,
+    const bgCloudsRight = Array.from({ length: 4 }, (_, i) => ({
+      x: Math.random() * 260,
+      y: 55 + i * 48 + Math.random() * 20,
+      r: 26 + Math.random() * 22,
+      speed: 7 + Math.random() * 11
+    }));
+    const bgPrecipLeft = Array.from({ length: 35 }, () => ({
+      x: Math.random() * 260,
       y: Math.random() * 900,
-      speed: 120 + Math.random() * 180,
-      size: 2 + Math.random() * 3
+      speed: 120 + Math.random() * 170,
+      size: 2 + Math.random() * 2.8
+    }));
+    const bgPrecipRight = Array.from({ length: 35 }, () => ({
+      x: Math.random() * 260,
+      y: Math.random() * 900,
+      speed: 120 + Math.random() * 170,
+      size: 2 + Math.random() * 2.8
+    }));
+    const bgStars = Array.from({ length: 28 }, () => ({
+      nx: Math.random(),
+      ny: 0.08 + Math.random() * 0.42,
+      r: 0.8 + Math.random() * 1.4,
+      twinkle: Math.random() * Math.PI * 2
     }));
 
     // =========================
@@ -1319,20 +1414,24 @@
       animClock += dt;
       if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
 
-      for (const c of bgClouds) {
-        c.x += c.speed * dt;
-        if (c.x - c.r * 2 > width) c.x = -c.r * 2;
-      }
-      const wType = weatherState.gunpo.type || 'cloudy';
-      if (wType === 'rain' || wType === 'snow') {
-        for (const p of bgPrecip) {
-          p.y += (wType === 'rain' ? p.speed * 2.2 : p.speed * 0.45) * dt;
-          p.x += (wType === 'rain' ? -30 : Math.sin(animClock * 2 + p.y * 0.02) * 20) * dt;
-          if (p.y > height) { p.y = -10; p.x = Math.random() * width; }
-          if (p.x < 0) p.x = width;
-          if (p.x > width) p.x = 0;
+      const halfW = width / 2;
+      const updateHalfWeather = (clouds, precip, wType) => {
+        for (const c of clouds) {
+          c.x += c.speed * dt;
+          if (c.x - c.r * 2 > halfW) c.x = -c.r * 2;
         }
-      }
+        if (wType === 'rain' || wType === 'snow') {
+          for (const p of precip) {
+            p.y += (wType === 'rain' ? p.speed * 2.2 : p.speed * 0.45) * dt;
+            p.x += (wType === 'rain' ? -26 : Math.sin(animClock * 2 + p.y * 0.02) * 18) * dt;
+            if (p.y > height) { p.y = -10; p.x = Math.random() * halfW; }
+            if (p.x < 0) p.x = halfW;
+            if (p.x > halfW) p.x = 0;
+          }
+        }
+      };
+      updateHalfWeather(bgCloudsLeft, bgPrecipLeft, weatherState.gunpo.type || 'cloudy');
+      updateHalfWeather(bgCloudsRight, bgPrecipRight, weatherState.chuncheon.type || 'partly');
 
       if (rankModal.classList.contains('open')) return;
 
@@ -1527,81 +1626,191 @@
     // =========================
     // 7. Rendering Helpers
     // =========================
-    function drawWeatherBackground() {
+    function drawHalfWeatherScene(offsetX, halfW, regionData, clouds, precip, isLeft) {
       const hour = new Date().getHours();
       const isNight = hour < 6 || hour >= 19;
-      const gType = weatherState.gunpo.type || 'cloudy';
-
-      const grad = ctx.createLinearGradient(0, 0, 0, height);
-      if (isNight) {
-        grad.addColorStop(0, '#070b18');
-        grad.addColorStop(0.55, '#111b33');
-        grad.addColorStop(1, '#0b101d');
-      } else if (gType === 'clear') {
-        grad.addColorStop(0, '#133a63');
-        grad.addColorStop(0.5, '#1b4f7a');
-        grad.addColorStop(1, '#102133');
-      } else if (gType === 'rain') {
-        grad.addColorStop(0, '#18222e');
-        grad.addColorStop(0.55, '#223140');
-        grad.addColorStop(1, '#10161e');
-      } else if (gType === 'snow') {
-        grad.addColorStop(0, '#233447');
-        grad.addColorStop(0.55, '#304357');
-        grad.addColorStop(1, '#16202b');
-      } else {
-        grad.addColorStop(0, '#1b2638');
-        grad.addColorStop(0.55, '#24344d');
-        grad.addColorStop(1, '#111824');
-      }
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
+      const wType = regionData.type || 'cloudy';
 
       ctx.save();
-      if (!isNight && (gType === 'clear' || gType === 'partly')) {
-        const sunGrad = ctx.createRadialGradient(width * 0.82, height * 0.16, 8, width * 0.82, height * 0.16, 110);
-        sunGrad.addColorStop(0, 'rgba(255, 235, 130, 0.45)');
-        sunGrad.addColorStop(1, 'rgba(255, 235, 130, 0)');
-        ctx.fillStyle = sunGrad;
-        ctx.beginPath();
-        ctx.arc(width * 0.82, height * 0.16, 110, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (isNight) {
-        ctx.fillStyle = 'rgba(255, 250, 210, 0.35)';
-        ctx.beginPath();
-        ctx.arc(width * 0.82, height * 0.16, 24, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.beginPath();
+      ctx.rect(offsetX, 0, halfW, height);
+      ctx.clip();
 
-      ctx.fillStyle = isNight ? 'rgba(180, 200, 235, 0.06)' : 'rgba(255, 255, 255, 0.08)';
-      for (const c of bgClouds) {
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
-        ctx.arc(c.x + c.r * 0.7, c.y + 6, c.r * 0.75, 0, Math.PI * 2);
-        ctx.arc(c.x - c.r * 0.7, c.y + 8, c.r * 0.7, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      if (gType === 'rain') {
-        ctx.strokeStyle = 'rgba(160, 215, 255, 0.25)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        for (const p of bgPrecip) {
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x - 4, p.y + 14);
+      // Sky gradient per region weather
+      const grad = ctx.createLinearGradient(offsetX, 0, offsetX, height);
+      if (isNight) {
+        if (wType === 'clear') {
+          grad.addColorStop(0, '#060c21');
+          grad.addColorStop(0.55, '#122247');
+          grad.addColorStop(1, '#0a1224');
+        } else if (wType === 'rain') {
+          grad.addColorStop(0, '#0a1017');
+          grad.addColorStop(0.55, '#162230');
+          grad.addColorStop(1, '#0b1017');
+        } else if (wType === 'snow') {
+          grad.addColorStop(0, '#131d2e');
+          grad.addColorStop(0.55, '#22334a');
+          grad.addColorStop(1, '#101824');
+        } else {
+          grad.addColorStop(0, '#0b1120');
+          grad.addColorStop(0.55, '#172238');
+          grad.addColorStop(1, '#0c121e');
         }
-        ctx.stroke();
-      } else if (gType === 'snow') {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-        for (const p of bgPrecip) {
+      } else {
+        if (wType === 'clear') {
+          grad.addColorStop(0, '#1565C0');
+          grad.addColorStop(0.5, '#29B6F6');
+          grad.addColorStop(1, '#1A3A5C');
+        } else if (wType === 'partly') {
+          grad.addColorStop(0, '#194d80');
+          grad.addColorStop(0.5, '#3b7bb0');
+          grad.addColorStop(1, '#16283d');
+        } else if (wType === 'rain') {
+          grad.addColorStop(0, '#1f2b38');
+          grad.addColorStop(0.55, '#2e3f52');
+          grad.addColorStop(1, '#131b24');
+        } else if (wType === 'snow') {
+          grad.addColorStop(0, '#364d66');
+          grad.addColorStop(0.55, '#536d87');
+          grad.addColorStop(1, '#1d2a38');
+        } else {
+          grad.addColorStop(0, '#263547');
+          grad.addColorStop(0.55, '#394c63');
+          grad.addColorStop(1, '#16202c');
+        }
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(offsetX, 0, halfW, height);
+
+      // Stars at night when clear or partly cloudy
+      if (isNight && (wType === 'clear' || wType === 'partly')) {
+        for (const s of bgStars) {
+          const alpha = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(animClock * 2.4 + s.twinkle));
+          ctx.fillStyle = `rgba(255, 255, 240, ${alpha})`;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size * 0.8, 0, Math.PI * 2);
+          ctx.arc(offsetX + s.nx * halfW, s.ny * height, s.r, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      ctx.fillStyle = 'rgba(8, 12, 20, 0.42)';
-      ctx.fillRect(0, 0, width, height);
+      // Sun or Moon
+      const celestialX = offsetX + (isLeft ? halfW * 0.28 : halfW * 0.72);
+      const celestialY = height * 0.16;
+      if (!isNight && (wType === 'clear' || wType === 'partly')) {
+        const sunGrad = ctx.createRadialGradient(celestialX, celestialY, 6, celestialX, celestialY, 78);
+        sunGrad.addColorStop(0, 'rgba(255, 240, 140, 0.72)');
+        sunGrad.addColorStop(0.4, 'rgba(255, 220, 100, 0.28)');
+        sunGrad.addColorStop(1, 'rgba(255, 220, 100, 0)');
+        ctx.fillStyle = sunGrad;
+        ctx.beginPath();
+        ctx.arc(celestialX, celestialY, 78, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isNight && wType !== 'rain') {
+        ctx.fillStyle = 'rgba(255, 248, 200, 0.48)';
+        ctx.beginPath();
+        ctx.arc(celestialX, celestialY, 18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Drifting Clouds (more dense when cloudy/rain/snow)
+      if (wType !== 'clear') {
+        const cloudAlpha = wType === 'partly' ? 0.12 : (wType === 'rain' ? 0.18 : 0.16);
+        ctx.fillStyle = wType === 'rain'
+          ? `rgba(140, 160, 185, ${cloudAlpha})`
+          : `rgba(255, 255, 255, ${cloudAlpha})`;
+        for (const c of clouds) {
+          const cx = offsetX + c.x;
+          ctx.beginPath();
+          ctx.arc(cx, c.y, c.r, 0, Math.PI * 2);
+          ctx.arc(cx + c.r * 0.65, c.y + 5, c.r * 0.75, 0, Math.PI * 2);
+          ctx.arc(cx - c.r * 0.65, c.y + 7, c.r * 0.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Subtle Regional Silhouette (Left: Gunpo Surisan & City / Right: Chuncheon Mountains & Uiam Lake)
+      ctx.fillStyle = 'rgba(10, 18, 30, 0.34)';
+      ctx.beginPath();
+      if (isLeft) {
+        ctx.moveTo(offsetX, height);
+        ctx.lineTo(offsetX, height * 0.78);
+        ctx.quadraticCurveTo(offsetX + halfW * 0.35, height * 0.68, offsetX + halfW * 0.7, height * 0.76);
+        ctx.lineTo(offsetX + halfW, height * 0.74);
+        ctx.lineTo(offsetX + halfW, height);
+      } else {
+        ctx.moveTo(offsetX, height);
+        ctx.lineTo(offsetX, height * 0.74);
+        ctx.quadraticCurveTo(offsetX + halfW * 0.3, height * 0.66, offsetX + halfW * 0.62, height * 0.75);
+        ctx.quadraticCurveTo(offsetX + halfW * 0.85, height * 0.70, offsetX + halfW, height * 0.77);
+        ctx.lineTo(offsetX + halfW, height);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Rain / Snow Precipitation per region!
+      if (wType === 'rain') {
+        ctx.strokeStyle = 'rgba(170, 225, 255, 0.42)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        for (const p of precip) {
+          const px = offsetX + p.x;
+          ctx.moveTo(px, p.y);
+          ctx.lineTo(px - 4, p.y + 15);
+        }
+        ctx.stroke();
+      } else if (wType === 'snow') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+        for (const p of precip) {
+          ctx.beginPath();
+          ctx.arc(offsetX + p.x, p.y, p.size * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Dark scrim so game balls & bricks remain crisp
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.42)';
+      ctx.fillRect(offsetX, 0, halfW, height);
+
+      // Clean Region Watermark Badge on each half (below HUD)
+      const badgeY = height * 0.59;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.font = `bold ${Math.max(12, Math.round(width * 0.036))}px sans-serif`;
+      ctx.fillText(
+        `${regionData.icon || '⛅'} ${regionData.name} ${regionData.temp}°C · ${regionData.desc}`,
+        offsetX + halfW / 2,
+        badgeY
+      );
+
+      ctx.restore();
+    }
+
+    function drawWeatherBackground() {
+      const halfW = width / 2;
+
+      // Left Half: Gunpo Real-Time Weather Scene
+      drawHalfWeatherScene(0, halfW, weatherState.gunpo, bgCloudsLeft, bgPrecipLeft, true);
+
+      // Right Half: Chuncheon Real-Time Weather Scene
+      drawHalfWeatherScene(halfW, halfW, weatherState.chuncheon, bgCloudsRight, bgPrecipRight, false);
+
+      // Crisp yet subtle center split divider between Gunpo (Left) & Chuncheon (Right)
+      ctx.save();
+      const seamGrad = ctx.createLinearGradient(halfW - 12, 0, halfW + 12, 0);
+      seamGrad.addColorStop(0, 'rgba(10, 15, 26, 0)');
+      seamGrad.addColorStop(0.5, 'rgba(10, 15, 26, 0.55)');
+      seamGrad.addColorStop(1, 'rgba(10, 15, 26, 0)');
+      ctx.fillStyle = seamGrad;
+      ctx.fillRect(halfW - 12, 0, 24, height);
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.moveTo(halfW, Math.max(58, height * 0.082));
+      ctx.lineTo(halfW, height * 0.62);
+      ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
 
       drawBgWeatherAndNewsPanel();
@@ -1618,13 +1827,13 @@
 
     function drawBgWeatherAndNewsPanel() {
       ctx.save();
-      const panelX = 12;
-      const panelW = width - 24;
+      const panelX = 10;
+      const panelW = width - 20;
       const panelY = height * 0.62;
-      const panelH = 104;
+      const panelH = 110;
 
-      ctx.fillStyle = 'rgba(10, 15, 26, 0.45)';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.fillStyle = 'rgba(10, 15, 26, 0.50)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(panelX, panelY, panelW, panelH, 12);
@@ -1635,27 +1844,58 @@
       const c = weatherState.chuncheon;
       const gIcon = g.icon || '⛅';
       const cIcon = c.icon || '⛅';
+      const halfPanelW = panelW / 2;
 
-      ctx.font = `bold ${Math.max(11, Math.round(width * 0.031))}px sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(150, 225, 255, 0.85)';
-      const weatherLine = `${gIcon} 군포 ${g.temp}°C ${g.desc}   |   ${cIcon} 춘천 ${c.temp}°C ${c.desc}`;
-      ctx.fillText(truncateText(weatherLine, panelW - 20), panelX + 12, panelY + 22);
+      // Left / Right split weather bar inside panel
+      ctx.font = `bold ${Math.max(11, Math.round(width * 0.030))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(150, 230, 255, 0.90)';
+      ctx.fillText(
+        truncateText(`${gIcon} 군포 ${g.temp}°C ${g.desc}`, halfPanelW - 12),
+        panelX + halfPanelW * 0.5,
+        panelY + 21
+      );
+      ctx.fillStyle = 'rgba(180, 245, 210, 0.90)';
+      ctx.fillText(
+        truncateText(`${cIcon} 춘천 ${c.temp}°C ${c.desc}`, halfPanelW - 12),
+        panelX + halfPanelW * 1.5,
+        panelY + 21
+      );
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      // Center vertical divider for weather row
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.beginPath();
-      ctx.moveTo(panelX + 10, panelY + 31);
-      ctx.lineTo(panelX + panelW - 10, panelY + 31);
+      ctx.moveTo(panelX + halfPanelW, panelY + 7);
+      ctx.lineTo(panelX + halfPanelW, panelY + 28);
       ctx.stroke();
 
+      // Horizontal divider
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.beginPath();
+      ctx.moveTo(panelX + 10, panelY + 32);
+      ctx.lineTo(panelX + panelW - 10, panelY + 32);
+      ctx.stroke();
+
+      // Live status mini label
+      const liveTag = (isNewsLive || weatherUpdatedAt)
+        ? `● LIVE ${newsUpdatedAt || weatherUpdatedAt}`
+        : '● OFFLINE';
+      ctx.font = `bold ${Math.max(9, Math.round(width * 0.023))}px sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = (isNewsLive || weatherUpdatedAt) ? 'rgba(105, 240, 174, 0.85)' : 'rgba(255, 183, 77, 0.75)';
+      ctx.fillText(liveTag, panelX + panelW - 10, panelY + 46);
+
+      // Today's 3 real-time news headlines (1 line each, changes every stage)
       const stageNews = getStageNews(level);
       const newsFontSize = Math.max(10.5, Math.round(width * 0.028));
       ctx.font = `${newsFontSize}px sans-serif`;
-      ctx.fillStyle = 'rgba(230, 238, 250, 0.72)';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(235, 242, 252, 0.78)';
 
       for (let i = 0; i < 3; i++) {
         const line = `📰 ${stageNews[i]}`;
-        ctx.fillText(truncateText(line, panelW - 22), panelX + 12, panelY + 51 + i * 20);
+        const maxW = i === 0 ? panelW - 86 : panelW - 22;
+        ctx.fillText(truncateText(line, maxW), panelX + 12, panelY + 52 + i * 21);
       }
       ctx.restore();
     }
@@ -2142,6 +2382,9 @@
     fetchLiveWeather();
     fetchLiveNews();
     fetchCloudRankings();
+    // Auto-refresh live weather (every 10 min) & live news (every 15 min)
+    setInterval(fetchLiveWeather, 10 * 60 * 1000);
+    setInterval(fetchLiveNews, 15 * 60 * 1000);
     resize();
     requestAnimationFrame(render);
   </script>
