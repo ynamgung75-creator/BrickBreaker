@@ -3,20 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#121212" />
+  <meta name="theme-color" content="#0d1117" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="벽돌깨기" />
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="icon" type="image/png" href="icon-192.png" />
-  <title>벽돌깨기 (10단계)</title>
+  <title>벽돌깨기 (10단계 Deluxe)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body {
       width: 100%;
       height: 100%;
-      background-color: #090909;
+      background-color: #05070b;
       display: flex;
       justify-content: center;
       align-items: center;
@@ -30,20 +30,35 @@
       position: relative;
       width: 100%;
       height: 100%;
-      max-width: 500px;
-      background-color: #121212;
-      box-shadow: 0 0 30px rgba(0, 0, 0, 0.8);
+      max-width: 520px;
+      background-color: #0d1117;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.9);
+      overflow: hidden;
     }
     canvas {
       display: block;
       width: 100%;
       height: 100%;
     }
+    #soundBtn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 10;
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      color: #fff;
+      font-size: 14px;
+      padding: 4px 8px;
+      border-radius: 12px;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
   <div id="gameContainer">
     <canvas id="gameCanvas"></canvas>
+    <button id="soundBtn" title="소리 켜기/끄기">🔊</button>
   </div>
 
   <script>
@@ -56,7 +71,193 @@
     const canvas = document.getElementById('gameCanvas');
     const ctx = canvas.getContext('2d');
     const container = document.getElementById('gameContainer');
+    const soundBtn = document.getElementById('soundBtn');
 
+    // =========================
+    // 1. Web Audio Synthesizer
+    // =========================
+    let audioCtx = null;
+    let soundEnabled = true;
+
+    function unlockAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playTone(freq, dur, type = 'sine', vol = 0.08, slideTo = null) {
+      if (!soundEnabled || !audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        if (slideTo) {
+          osc.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + dur);
+        }
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (e) {}
+    }
+
+    let hulaMusicTimer = null;
+    function startHulaMusic() {
+      stopHulaMusic();
+      if (!soundEnabled || !audioCtx) return;
+      const notes = [523.25, 659.25, 783.99, 880.0, 783.99, 659.25, 587.33, 659.25, 523.25, 392.0, 523.25, 659.25, 783.99, 1046.5];
+      let idx = 0;
+      hulaMusicTimer = setInterval(() => {
+        if (!soundEnabled) return;
+        playTone(notes[idx % notes.length], 0.22, 'triangle', 0.07);
+        if (idx % 2 === 0) playTone(notes[idx % notes.length] / 2, 0.22, 'sine', 0.04);
+        idx++;
+      }, 240);
+    }
+
+    function stopHulaMusic() {
+      if (hulaMusicTimer) {
+        clearInterval(hulaMusicTimer);
+        hulaMusicTimer = null;
+      }
+    }
+
+    soundBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      soundEnabled = !soundEnabled;
+      soundBtn.textContent = soundEnabled ? '🔊' : '🔇';
+      if (!soundEnabled) stopHulaMusic();
+    });
+
+    // =========================
+    // 2. Live Weather & News
+    // =========================
+    const weatherState = {
+      gunpo: { name: '군포', temp: 6, code: 3, desc: '구름많음', loaded: false },
+      chuncheon: { name: '춘천', temp: 2, code: 2, desc: '구름조금', loaded: false }
+    };
+
+    function decodeWMO(code) {
+      if (code === 0) return { desc: '맑음', type: 'clear', icon: '☀️' };
+      if (code <= 2) return { desc: '구름조금', type: 'partly', icon: '⛅' };
+      if (code === 3) return { desc: '흐림', type: 'cloudy', icon: '☁️' };
+      if (code === 45 || code === 48) return { desc: '안개', type: 'cloudy', icon: '🌫️' };
+      if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { desc: '비', type: 'rain', icon: '🌧️' };
+      if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return { desc: '눈', type: 'snow', icon: '❄️' };
+      if (code >= 95) return { desc: '뇌우', type: 'rain', icon: '⛈️' };
+      return { desc: '구름많음', type: 'cloudy', icon: '⛅' };
+    }
+
+    async function fetchLiveWeather() {
+      try {
+        const url = 'https://api.open-meteo.com/v1/forecast?latitude=37.3617,37.8813&longitude=126.9352,127.7298&current=temperature_2m,weather_code&timezone=Asia%2FSeoul';
+        const res = await fetch(url);
+        const data = await res.json();
+        if (Array.isArray(data) && data.length >= 2) {
+          const g = data[0].current;
+          const c = data[1].current;
+          if (g) {
+            const info = decodeWMO(g.weather_code);
+            weatherState.gunpo = { name: '군포', temp: Math.round(g.temperature_2m), code: g.weather_code, desc: info.desc, icon: info.icon, type: info.type, loaded: true };
+          }
+          if (c) {
+            const info = decodeWMO(c.weather_code);
+            weatherState.chuncheon = { name: '춘천', temp: Math.round(c.temperature_2m), code: c.weather_code, desc: info.desc, icon: info.icon, type: info.type, loaded: true };
+          }
+        }
+      } catch (e) {
+        const gi = decodeWMO(weatherState.gunpo.code);
+        weatherState.gunpo.icon = gi.icon;
+        weatherState.gunpo.type = gi.type;
+        const ci = decodeWMO(weatherState.chuncheon.code);
+        weatherState.chuncheon.icon = ci.icon;
+        weatherState.chuncheon.type = ci.type;
+      }
+    }
+
+    // Fallback news headlines (30 headlines = 3 per stage x 10 stages)
+    let newsHeadlines = [
+      "국내 순금 한 돈 70만6천원 돌파, 귀금속 시세 일제히 상승",
+      "다음 주 IPO 7개사 기관 수요예측 진행, 5곳 일반청약 예정",
+      "주말 전국 구름 많고 일부 지역 약한 비, 일교차 주의 당부",
+      "고교 내신 AI 부정행위 의혹 인증글 확산, 경찰 사실관계 조사",
+      "노동부 장관 리노공업 방문, 첫 단체협약 노사 상생 강조",
+      "겨울철 난방비 절감 에너지 바우처 신청 이달 말까지 연장",
+      "수도권 광역급행철도 GTX 노선 연계 버스 환승 체계 개편",
+      "국내 반도체 수출 호조세 지속, AI 서버용 메모리 수요 급증",
+      "전기차 겨울철 주행거리 관리 요령, 예열 및 실내 주차 권장",
+      "연말정산 미리보기 서비스 개통, 공제 항목 사전 점검 필수",
+      "춘천 의암호 일대 겨울 철새 도래지 생태 탐방 프로그램 운영",
+      "군포 수리산 도립공원 겨울철 산불 예방 및 탐방로 안전 점검",
+      "국내 스마트폰 제조사 차세대 온디바이스 AI 기능 업데이트 예고",
+      "프로배구·프로농구 겨울 스포츠 주말 빅매치 팬들 관심 집중",
+      "서울·경기 주요 백화점 연말 크리스마스 트리 점등식 인파 북적",
+      "국산 자율주행 셔틀 실증 구간 확대, 도심 심야 운행 테스트",
+      "올해 김장철 배추·무 가격 안정세, 전통시장 할인 행사 진행",
+      "글로벌 항공업계 연말 성수기 국제선 노선 증편 및 특가 경쟁",
+      "국내 웹툰·K-콘텐츠 해외 플랫폼 매출 역대 최고치 경신",
+      "겨울철 독감 유행 주의보 발령, 고위험군 예방접종 적극 권장",
+      "친환경 수소·전기 시내버스 보급 확대, 내년 충전 인프라 확충",
+      "로봇 자동화 도입 중소 제조기업 생산성 평균 25% 향상",
+      "전국 주요 스키장 잇따라 개장, 겨울 레저 시즌 본격 돌입",
+      "모바일 신분증 발급자 급증, 금융·공공기관 비대면 활용 확대",
+      "어린이 보호구역 스마트 횡단보도 설치 확대, 보행 안전 강화",
+      "국내 우주항공 스타트업 소형 발사체 엔진 연소 시험 성공",
+      "연말 송년회 시즌 음주운전 특별 단속 전국 동시 실시",
+      "주요 시중은행 주택담보대출 금리 동향, 연말 가계부채 관리",
+      "국내 게임업계 글로벌 콘솔·모바일 신작 잇따라 흥행 청신호",
+      "내년 최저임금 및 근로기준 변화 안내, 사업장 사전 준비 당부"
+    ];
+
+    async function fetchLiveNews() {
+      try {
+        const rssUrl = encodeURIComponent('https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko');
+        const res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${rssUrl}`);
+        const data = await res.json();
+        if (data && data.status === 'ok' && Array.isArray(data.items) && data.items.length >= 6) {
+          const liveTitles = data.items
+            .map((it) => (it.title || '').replace(/\s+-\s+[^-]+$/, '').trim())
+            .filter((t) => t.length > 6);
+          if (liveTitles.length >= 6) {
+            newsHeadlines = [...liveTitles, ...newsHeadlines];
+          }
+        }
+      } catch (e) {}
+    }
+
+    function getStageNews(lv) {
+      const start = ((lv - 1) * 3) % newsHeadlines.length;
+      return [
+        newsHeadlines[start % newsHeadlines.length],
+        newsHeadlines[(start + 1) % newsHeadlines.length],
+        newsHeadlines[(start + 2) % newsHeadlines.length]
+      ];
+    }
+
+    // Weather background animation particles
+    const bgClouds = Array.from({ length: 6 }, (_, i) => ({
+      x: Math.random() * 520,
+      y: 40 + i * 38 + Math.random() * 20,
+      r: 32 + Math.random() * 28,
+      speed: 8 + Math.random() * 14
+    }));
+    const bgPrecip = Array.from({ length: 55 }, () => ({
+      x: Math.random() * 520,
+      y: Math.random() * 900,
+      speed: 120 + Math.random() * 180,
+      size: 2 + Math.random() * 3
+    }));
+
+    // =========================
+    // 3. Game State & Entities
+    // =========================
     const STATE = {
       READY: 'READY',
       PLAYING: 'PLAYING',
@@ -66,7 +267,21 @@
     };
 
     const ROW_COLORS = [
-      '#FF5252', '#FF9800', '#FFEB3B', '#4CAF50', '#448AFF', '#AB47BC'
+      '#FF5252', '#FF9800', '#FFEB3B', '#4CAF50', '#448AFF', '#AB47BC', '#00E5FF', '#FF4081'
+    ];
+
+    const STAGE_NAMES = [
+      '',
+      '클래식 워밍업',
+      '아빠최고 스페셜',
+      '네온 하트 & 상단 통로',
+      '크리스탈 다이아몬드',
+      '스페이스 인베이더',
+      '트윈 타워 터널',
+      '무지개 피라미드',
+      '골든 스타',
+      '사이버 매트릭스',
+      '최종 보스 캐슬'
     ];
 
     let width = 0;
@@ -78,14 +293,1410 @@
     const maxLevel = 10;
     let lives = 3;
     let score = 0;
+    let combo = 0;
+    let shakeTime = 0;
 
-    const paddle = { x: 0, y: 0, w: 0, h: 14 };
-    const ball = { x: 0, y: 0, r: 9, vx: 0, vy: 0, speed: 0 };
+    // Celebration (7 seconds hula dance)
+    let celebrationTimer = 0;
+    let animClock = 0;
+
+    // Paddle
+    const paddle = {
+      x: 0,
+      y: 0,
+      w: 0,
+      baseW: 0,
+      targetW: 0,
+      h: 15,
+      buffLabel: '',
+      buffTimer: 0
+    };
+
+    // Balls (multi-ball support!)
+    let balls = [];
+    let currentSpeed = 0;
+    let ballRadius = 8;
+    const MAX_BALLS = 96;
+
+    // Bricks, Gifts, Particles, Floating Texts
     let bricks = [];
-    let lastTime = 0;
+    let gifts = [];
+    let particles = [];
+    let popups = [];
 
-    // Keyboard state for Windows testing
+    let lastTime = 0;
     const keys = { left: false, right: false };
+
+    // Gift Definitions
+    const GIFT_TYPES = [
+      { id: 'x2',   label: 'x2',     desc: '공 x2!',           color: '#00E5FF', weight: 26 },
+      { id: 'x4',   label: 'x4',     desc: '공 x4!',           color: '#00E676', weight: 18 },
+      { id: 'x8',   label: 'x8',     desc: '공 x8 폭발!',      color: '#FF9100', weight: 10 },
+      { id: 'x16',  label: 'x16',    desc: '공 x16 대폭발!',   color: '#FF4081', weight: 5  },
+      { id: 'x32',  label: 'x32',    desc: '공 x32 잭팟!!',    color: '#FFD700', weight: 3  },
+      { id: 'W2',   label: 'BAR×2',  desc: '슬라이더 2배!',    color: '#40C4FF', weight: 18 },
+      { id: 'W3',   label: 'BAR×3',  desc: '슬라이더 3배!',    color: '#CE93D8', weight: 12 },
+      { id: 'FULL', label: 'FULL!',  desc: '슬라이더 화면 꽉참!', color: '#FFF176', weight: 8  }
+    ];
+    const TOTAL_GIFT_WEIGHT = GIFT_TYPES.reduce((s, g) => s + g.weight, 0);
+
+    function pickRandomGift() {
+      let r = Math.random() * TOTAL_GIFT_WEIGHT;
+      for (const g of GIFT_TYPES) {
+        r -= g.weight;
+        if (r <= 0) return g;
+      }
+      return GIFT_TYPES[0];
+    }
+
+    // =========================
+    // 4. Stage Pattern Builder
+    // =========================
+    // 2단계: "아빠최고" (각 글자 10x7, 2글자 가로 배치 -> 21열 x 15행)
+    const HANGUL_A = [
+      "......#...",
+      ".###..#...",
+      "#...#.#...",
+      "#...#.###.",
+      "#...#.#...",
+      ".###..#...",
+      "......#..."
+    ];
+    const HANGUL_PPA = [
+      "........#.",
+      "#.#.#.#.#.",
+      "#.#.#.#.#.",
+      "###.###.##",
+      "#.#.#.#.#.",
+      "###.###.#.",
+      "........#."
+    ];
+    const HANGUL_CHOE = [
+      "...#....#.",
+      ".#####..#.",
+      "...#....#.",
+      "..#.#...#.",
+      ".#...#..#.",
+      "...#....#.",
+      ".#####..#."
+    ];
+    const HANGUL_GO = [
+      "..........",
+      ".#######..",
+      ".......#..",
+      ".......#..",
+      "....#.....",
+      "....#.....",
+      ".########."
+    ];
+
+    function buildAppaChoegoGrid() {
+      const rows = [];
+      for (let r = 0; r < 7; r++) {
+        rows.push(HANGUL_A[r] + "." + HANGUL_PPA[r]);
+      }
+      rows.push(".".repeat(21));
+      for (let r = 0; r < 7; r++) {
+        rows.push(HANGUL_CHOE[r] + "." + HANGUL_GO[r]);
+      }
+      return rows;
+    }
+
+    const STAGE_PATTERNS = {
+      // Lv 3: Neon Heart with wide open side channels to sneak ball into top space!
+      3: [
+        "..###...###..",
+        ".#####.#####.",
+        ".###########.",
+        "..#########..",
+        "...#######...",
+        "....#####....",
+        ".....###.....",
+        "......#......"
+      ],
+      // Lv 4: Crystal Diamond (2 = 2HP crystal)
+      4: [
+        ".....2.....",
+        "....212....",
+        "...21112...",
+        "..2122212..",
+        ".212111212.",
+        "..2122212..",
+        "...21112...",
+        "....212....",
+        ".....2....."
+      ],
+      // Lv 5: Space Invader
+      5: [
+        "..#.....#..",
+        "...#...#...",
+        "..#######..",
+        ".##.###.##.",
+        "###########",
+        "#.#######.#",
+        "#.#.....#.#",
+        "...##.##..."
+      ],
+      // Lv 6: Twin Towers Tunnel (center chute directly into top space!)
+      6: [
+        "2222...2222",
+        "1111...1111",
+        "1111...1111",
+        "2222...2222",
+        "1111...1111",
+        "1111...1111",
+        "2222...2222",
+        "1111...1111"
+      ],
+      // Lv 7: Rainbow Pyramid
+      7: [
+        ".....2.....",
+        "....111....",
+        "...11111...",
+        "..2111112..",
+        ".111111111.",
+        "21112221112",
+        "11111111111"
+      ],
+      // Lv 8: Golden Star
+      8: [
+        ".....2.....",
+        ".....2.....",
+        "...21112...",
+        "22112221122",
+        "..1122211..",
+        "...11111...",
+        "..11...11..",
+        ".2.......2."
+      ],
+      // Lv 9: Cyber Matrix Checkerboard
+      9: [
+        ".2.1.2.1.2.",
+        "1.2.1.2.1.2",
+        ".2.1.2.1.2.",
+        "1.2.1.2.1.2",
+        ".2.1.2.1.2.",
+        "1.2.1.2.1.2",
+        ".2.1.2.1.2."
+      ],
+      // Lv 10: Final Boss Castle (3 = 3HP golden crown)
+      10: [
+        ".3..3.3..3.",
+        ".333333333.",
+        ".211222112.",
+        ".211131112.",
+        "11221112211",
+        "11112221111",
+        ".222...222.",
+        ".111...111."
+      ]
+    };
+
+    function setupLevel(targetLevel) {
+      level = targetLevel;
+      stopHulaMusic();
+
+      // Speed: 1.2x faster than previous version!
+      const baseSpeed = height * 0.45 * 1.2;
+      currentSpeed = baseSpeed * (1 + (level - 1) * 0.12);
+
+      // Reset paddle
+      paddle.baseW = width * 0.24;
+      paddle.w = paddle.baseW;
+      paddle.targetW = paddle.baseW;
+      paddle.h = Math.max(13, height * 0.018);
+      paddle.x = (width - paddle.w) / 2;
+      paddle.y = height - Math.max(92, height * 0.13);
+      paddle.buffLabel = '';
+      paddle.buffTimer = 0;
+
+      gifts = [];
+      particles = [];
+      popups = [];
+      bricks = [];
+      combo = 0;
+
+      if (level === 1) {
+        // Stage 1: Original 4x6 layout
+        const cols = 6;
+        const rows = 4;
+        const padding = Math.max(6, width * 0.015);
+        const topOffset = Math.max(105, height * 0.15);
+        const brickW = (width - padding * (cols + 1)) / cols;
+        const brickH = Math.max(24, height * 0.032);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            bricks.push({
+              x: padding + c * (brickW + padding),
+              y: topOffset + r * (brickH + padding),
+              w: brickW,
+              h: brickH,
+              color: ROW_COLORS[r % ROW_COLORS.length],
+              hp: 1,
+              maxHp: 1,
+              style: 'classic',
+              hitFlash: 0
+            });
+          }
+        }
+      } else if (level === 2) {
+        // Stage 2: "아빠최고" Korean pixel art!
+        const grid = buildAppaChoegoGrid();
+        const rows = grid.length;
+        const cols = grid[0].length;
+        const sideMargin = width * 0.04;
+        const gap = Math.max(2, width * 0.005);
+        const brickW = (width - sideMargin * 2 - gap * (cols - 1)) / cols;
+        const brickH = Math.max(11, Math.min(18, (height * 0.34) / rows));
+        const topOffset = Math.max(110, height * 0.16);
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (grid[r][c] === '#') {
+              // Color each character distinctly: 아(pink/red), 빠(orange/gold), 최(cyan), 고(lime)
+              let color = '#FF5252';
+              if (r < 7 && c < 10) color = '#FF5252';
+              else if (r < 7 && c >= 11) color = '#FFB300';
+              else if (r >= 8 && c < 10) color = '#00E5FF';
+              else color = '#69F0AE';
+
+              bricks.push({
+                x: sideMargin + c * (brickW + gap),
+                y: topOffset + r * (brickH + gap),
+                w: brickW,
+                h: brickH,
+                color,
+                hp: 1,
+                maxHp: 1,
+                style: 'hangul',
+                hitFlash: 0
+              });
+            }
+          }
+        }
+      } else {
+        // Stage 3 ~ 10: Smaller bricks + Big open space ABOVE the bricks!
+        const pattern = STAGE_PATTERNS[level] || STAGE_PATTERNS[3];
+        const rows = pattern.length;
+        const cols = pattern[0].length;
+        const sideMargin = width * 0.055; // Leaves side channels too
+        const gap = Math.max(3, width * 0.008);
+        const brickW = (width - sideMargin * 2 - gap * (cols - 1)) / cols;
+        const brickH = Math.max(14, Math.min(20, (height * 0.28) / rows));
+        // Push bricks lower so there is a big ceiling bounce chamber above them!
+        const topOffset = Math.max(165, height * 0.25);
+
+        const styles = ['', '', '', 'neon', 'crystal', 'invader', 'steel', 'rainbow', 'gold', 'cyber', 'castle'];
+        const stageStyle = styles[level] || 'neon';
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const ch = pattern[r][c];
+            if (ch === '.') continue;
+            const hp = ch === '3' ? 3 : (ch === '2' ? 2 : 1);
+            let color = ROW_COLORS[(r + level) % ROW_COLORS.length];
+            if (hp === 2) color = '#FFD54F';
+            if (hp === 3) color = '#FF4081';
+
+            bricks.push({
+              x: sideMargin + c * (brickW + gap),
+              y: topOffset + r * (brickH + gap),
+              w: brickW,
+              h: brickH,
+              color,
+              hp,
+              maxHp: hp,
+              style: stageStyle,
+              hitFlash: 0
+            });
+          }
+        }
+      }
+
+      resetBallsOnPaddle();
+      state = STATE.READY;
+    }
+
+    function resetBallsOnPaddle() {
+      const launchAngle = (28 * Math.PI) / 180;
+      balls = [{
+        x: paddle.x + paddle.w / 2,
+        y: paddle.y - ballRadius - 2,
+        vx: currentSpeed * Math.sin(launchAngle),
+        vy: -currentSpeed * Math.cos(launchAngle),
+        trail: []
+      }];
+    }
+
+    function spawnParticles(x, y, color, count = 10) {
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 60 + Math.random() * 190;
+        particles.push({
+          x, y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          life: 0.4 + Math.random() * 0.35,
+          maxLife: 0.75,
+          size: 2.5 + Math.random() * 3.5,
+          color
+        });
+      }
+      if (particles.length > 220) particles.splice(0, particles.length - 220);
+    }
+
+    function addPopup(x, y, text, color = '#FFFFFF') {
+      popups.push({ x, y, text, color, life: 1.0, vy: -45 });
+      if (popups.length > 25) popups.shift();
+    }
+
+    function multiplyBalls(mult) {
+      if (balls.length === 0) return;
+      const newBalls = [];
+      const targetTotal = Math.min(MAX_BALLS, balls.length * mult);
+      const needed = targetTotal - balls.length;
+
+      if (needed <= 0) {
+        addPopup(paddle.x + paddle.w / 2, paddle.y - 30, `MAX ${MAX_BALLS} BALLS!`, '#FFD700');
+        return;
+      }
+
+      for (let i = 0; i < needed; i++) {
+        const src = balls[i % balls.length];
+        const baseAng = Math.atan2(src.vy, src.vx);
+        const spread = ((i + 1) / (needed + 1) - 0.5) * Math.PI * 0.9 + (Math.random() - 0.5) * 0.3;
+        let ang = baseAng + spread;
+        // Prevent overly horizontal boring bounces
+        let vx = Math.cos(ang) * currentSpeed;
+        let vy = Math.sin(ang) * currentSpeed;
+        if (Math.abs(vy) < currentSpeed * 0.25) {
+          vy = (vy >= 0 ? 1 : -1) * currentSpeed * 0.35;
+          vx = (vx >= 0 ? 1 : -1) * Math.sqrt(Math.max(1, currentSpeed * currentSpeed - vy * vy));
+        }
+        newBalls.push({ x: src.x, y: src.y, vx, vy, trail: [] });
+      }
+      balls.push(...newBalls);
+    }
+
+    function applyGift(gift) {
+      playTone(660, 0.08, 'triangle', 0.09, 990);
+      addPopup(paddle.x + paddle.w / 2, paddle.y - 26, gift.desc, gift.color);
+      shakeTime = 0.08;
+
+      if (gift.id === 'x2') multiplyBalls(2);
+      else if (gift.id === 'x4') multiplyBalls(4);
+      else if (gift.id === 'x8') multiplyBalls(8);
+      else if (gift.id === 'x16') multiplyBalls(16);
+      else if (gift.id === 'x32') multiplyBalls(32);
+      else if (gift.id === 'W2') {
+        paddle.targetW = Math.min(width, paddle.baseW * 2);
+        paddle.buffLabel = 'BAR x2';
+        paddle.buffTimer = 18;
+      } else if (gift.id === 'W3') {
+        paddle.targetW = Math.min(width, paddle.baseW * 3);
+        paddle.buffLabel = 'BAR x3';
+        paddle.buffTimer = 15;
+      } else if (gift.id === 'FULL') {
+        paddle.targetW = width;
+        paddle.buffLabel = 'BAR FULL!';
+        paddle.buffTimer = 12;
+      }
+    }
+
+    // =========================
+    // 5. Controls (Bottom 1/3 Drag + Mouse + Keyboard)
+    // =========================
+    let activeTouchId = null;
+    let lastTouchX = 0;
+
+    function clampPaddle() {
+      paddle.x = Math.max(0, Math.min(width - paddle.w, paddle.x));
+      if (state === STATE.READY && balls.length > 0) {
+        balls[0].x = paddle.x + paddle.w / 2;
+      }
+    }
+
+    function handleTapOrStart(clientX, clientY) {
+      unlockAudio();
+      if (state === STATE.READY) {
+        state = STATE.PLAYING;
+        lastTime = performance.now();
+        playTone(440, 0.1, 'sine', 0.08, 660);
+      } else if (state === STATE.LEVEL_CLEAR) {
+        // Optional skip button in bottom-right during 7s hula dance
+        if (clientY > height * 0.84 && clientX > width * 0.55) {
+          stopHulaMusic();
+          setupLevel(level + 1);
+        }
+      } else if (state === STATE.GAME_OVER || state === STATE.ALL_CLEAR) {
+        stopHulaMusic();
+        lives = 3;
+        score = 0;
+        setupLevel(1);
+      }
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      if (state !== STATE.PLAYING) {
+        handleTapOrStart(x, y);
+      }
+
+      if (e.pointerType === 'mouse') {
+        paddle.x = x - paddle.w / 2;
+        clampPaddle();
+      } else {
+        // Touch: bottom 1/3 anywhere starts smooth relative drag!
+        if (y >= height * (2 / 3)) {
+          activeTouchId = e.pointerId;
+          lastTouchX = x;
+        } else {
+          // If touching above bottom 1/3, still allow direct drag for convenience
+          activeTouchId = e.pointerId;
+          lastTouchX = x;
+        }
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      if (e.pointerType === 'mouse') {
+        if (state === STATE.PLAYING || state === STATE.READY) {
+          paddle.x = x - paddle.w / 2;
+          clampPaddle();
+        }
+      } else if (activeTouchId === e.pointerId) {
+        if (state === STATE.PLAYING || state === STATE.READY) {
+          const dx = x - lastTouchX;
+          lastTouchX = x;
+          // Slightly boosted sensitivity in bottom 1/3 for effortless one-thumb control
+          const mult = y >= height * (2 / 3) ? 1.25 : 1.05;
+          paddle.x += dx * mult;
+          clampPaddle();
+        }
+      }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerId === activeTouchId) activeTouchId = null;
+    });
+    window.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === activeTouchId) activeTouchId = null;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        if (state === STATE.LEVEL_CLEAR) {
+          stopHulaMusic();
+          setupLevel(level + 1);
+        } else {
+          handleTapOrStart(width / 2, height / 2);
+        }
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+    });
+
+    // =========================
+    // 6. Physics & Update Loop
+    // =========================
+    function updatePhysics(dt) {
+      animClock += dt;
+      if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
+
+      // Update background weather animation
+      for (const c of bgClouds) {
+        c.x += c.speed * dt;
+        if (c.x - c.r * 2 > width) c.x = -c.r * 2;
+      }
+      const wType = weatherState.gunpo.type || 'cloudy';
+      if (wType === 'rain' || wType === 'snow') {
+        for (const p of bgPrecip) {
+          p.y += (wType === 'rain' ? p.speed * 2.2 : p.speed * 0.45) * dt;
+          p.x += (wType === 'rain' ? -30 : Math.sin(animClock * 2 + p.y * 0.02) * 20) * dt;
+          if (p.y > height) { p.y = -10; p.x = Math.random() * width; }
+          if (p.x < 0) p.x = width;
+          if (p.x > width) p.x = 0;
+        }
+      }
+
+      // Keyboard paddle movement
+      const keySpeed = width * 1.15;
+      if (keys.left) { paddle.x -= keySpeed * dt; clampPaddle(); }
+      if (keys.right) { paddle.x += keySpeed * dt; clampPaddle(); }
+
+      // Smooth paddle width transition & buff timer
+      if (paddle.buffTimer > 0 && state === STATE.PLAYING) {
+        paddle.buffTimer -= dt;
+        if (paddle.buffTimer <= 0) {
+          paddle.targetW = paddle.baseW;
+          paddle.buffLabel = '';
+        }
+      }
+      if (Math.abs(paddle.w - paddle.targetW) > 0.5) {
+        const center = paddle.x + paddle.w / 2;
+        paddle.w += (paddle.targetW - paddle.w) * Math.min(1, dt * 10);
+        paddle.x = center - paddle.w / 2;
+        clampPaddle();
+      }
+
+      // Update particles & popups
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 280 * dt;
+        p.life -= dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+      for (let i = popups.length - 1; i >= 0; i--) {
+        const pop = popups[i];
+        pop.y += pop.vy * dt;
+        pop.life -= dt;
+        if (pop.life <= 0) popups.splice(i, 1);
+      }
+      for (const b of bricks) {
+        if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 5);
+      }
+
+      // Level Clear 7-second Hula Dance Timer
+      if (state === STATE.LEVEL_CLEAR) {
+        celebrationTimer -= dt;
+        if (celebrationTimer <= 0) {
+          stopHulaMusic();
+          setupLevel(level + 1);
+        }
+        return;
+      }
+
+      if (state !== STATE.PLAYING) return;
+
+      // Update Falling Gifts
+      for (let i = gifts.length - 1; i >= 0; i--) {
+        const g = gifts[i];
+        g.y += g.vy * dt;
+        g.wobble += dt * 6;
+        // Catch check
+        if (
+          g.y + g.h / 2 >= paddle.y &&
+          g.y - g.h / 2 <= paddle.y + paddle.h &&
+          g.x + g.w / 2 >= paddle.x &&
+          g.x - g.w / 2 <= paddle.x + paddle.w
+        ) {
+          applyGift(g.type);
+          gifts.splice(i, 1);
+          continue;
+        }
+        if (g.y - g.h > height) {
+          gifts.splice(i, 1);
+        }
+      }
+
+      // Update Balls
+      const topLimit = Math.max(58, height * 0.082);
+
+      for (let bi = balls.length - 1; bi >= 0; bi--) {
+        const ball = balls[bi];
+        ball.x += ball.vx * dt;
+        ball.y += ball.vy * dt;
+
+        if (level >= 3) {
+          ball.trail.push({ x: ball.x, y: ball.y });
+          if (ball.trail.length > 5) ball.trail.shift();
+        }
+
+        // Left / Right wall
+        if (ball.x - ballRadius < 0) {
+          ball.x = ballRadius;
+          ball.vx = Math.abs(ball.vx);
+        } else if (ball.x + ballRadius > width) {
+          ball.x = width - ballRadius;
+          ball.vx = -Math.abs(ball.vx);
+        }
+
+        // Top ceiling wall
+        if (ball.y - ballRadius < topLimit) {
+          ball.y = topLimit + ballRadius;
+          ball.vy = Math.abs(ball.vy);
+        }
+
+        // Paddle bounce
+        if (
+          ball.vy > 0 &&
+          ball.y + ballRadius >= paddle.y &&
+          ball.y - ballRadius <= paddle.y + paddle.h &&
+          ball.x >= paddle.x - ballRadius &&
+          ball.x <= paddle.x + paddle.w + ballRadius
+        ) {
+          const hitPos = Math.max(-1, Math.min(1, (ball.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2)));
+          const maxAngle = (62 * Math.PI) / 180;
+          const bounceAngle = hitPos * maxAngle;
+          ball.vx = currentSpeed * Math.sin(bounceAngle);
+          ball.vy = -currentSpeed * Math.cos(bounceAngle);
+          ball.y = paddle.y - ballRadius;
+          combo = 0;
+          if (balls.length <= 8) playTone(320, 0.06, 'sine', 0.06, 440);
+        }
+
+        // Brick collision
+        for (const b of bricks) {
+          if (b.hp <= 0) continue;
+          const closestX = Math.max(b.x, Math.min(ball.x, b.x + b.w));
+          const closestY = Math.max(b.y, Math.min(ball.y, b.y + b.h));
+          const dx = ball.x - closestX;
+          const dy = ball.y - closestY;
+
+          if (dx * dx + dy * dy <= ballRadius * ballRadius) {
+            if (Math.abs(dx) > Math.abs(dy)) {
+              ball.vx = -ball.vx;
+            } else {
+              ball.vy = -ball.vy;
+            }
+
+            b.hp--;
+            b.hitFlash = 1.0;
+
+            if (b.hp <= 0) {
+              combo++;
+              const pts = 10 * level + Math.min(combo, 20) * 2;
+              score += pts;
+              spawnParticles(b.x + b.w / 2, b.y + b.h / 2, b.color, level >= 3 ? 10 : 6);
+              if (balls.length <= 12) playTone(480 + Math.min(combo * 25, 400), 0.07, 'square', 0.04);
+
+              // Drop a gift on EVERY brick destroyed!
+              if (gifts.length < 28) {
+                const gType = pickRandomGift();
+                gifts.push({
+                  x: b.x + b.w / 2,
+                  y: b.y + b.h / 2,
+                  w: Math.max(40, width * 0.115),
+                  h: 22,
+                  vy: height * 0.24 + Math.random() * 35,
+                  wobble: Math.random() * Math.PI * 2,
+                  type: gType
+                });
+              }
+            } else {
+              if (balls.length <= 12) playTone(220, 0.05, 'triangle', 0.05);
+            }
+            break;
+          }
+        }
+
+        // Bottom out
+        if (ball.y - ballRadius > height) {
+          balls.splice(bi, 1);
+        }
+      }
+
+      // Check Stage Clear
+      if (bricks.every((b) => b.hp <= 0)) {
+        gifts = [];
+        if (level >= maxLevel) {
+          state = STATE.ALL_CLEAR;
+          startHulaMusic();
+        } else {
+          state = STATE.LEVEL_CLEAR;
+          celebrationTimer = 7.0;
+          startHulaMusic();
+        }
+        return;
+      }
+
+      // Check All Balls Lost
+      if (balls.length === 0) {
+        lives--;
+        playTone(220, 0.25, 'sawtooth', 0.08, 100);
+        if (lives <= 0) {
+          state = STATE.GAME_OVER;
+        } else {
+          paddle.targetW = paddle.baseW;
+          paddle.buffLabel = '';
+          paddle.buffTimer = 0;
+          resetBallsOnPaddle();
+          state = STATE.READY;
+        }
+      }
+    }
+
+    // =========================
+    // 7. Rendering Helpers
+    // =========================
+    function drawWeatherBackground() {
+      const hour = new Date().getHours();
+      const isNight = hour < 6 || hour >= 19;
+      const gType = weatherState.gunpo.type || 'cloudy';
+
+      // Sky gradient matching real-time weather
+      const grad = ctx.createLinearGradient(0, 0, 0, height);
+      if (isNight) {
+        grad.addColorStop(0, '#070b18');
+        grad.addColorStop(0.55, '#111b33');
+        grad.addColorStop(1, '#0b101d');
+      } else if (gType === 'clear') {
+        grad.addColorStop(0, '#133a63');
+        grad.addColorStop(0.5, '#1b4f7a');
+        grad.addColorStop(1, '#102133');
+      } else if (gType === 'rain') {
+        grad.addColorStop(0, '#18222e');
+        grad.addColorStop(0.55, '#223140');
+        grad.addColorStop(1, '#10161e');
+      } else if (gType === 'snow') {
+        grad.addColorStop(0, '#233447');
+        grad.addColorStop(0.55, '#304357');
+        grad.addColorStop(1, '#16202b');
+      } else {
+        grad.addColorStop(0, '#1b2638');
+        grad.addColorStop(0.55, '#24344d');
+        grad.addColorStop(1, '#111824');
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Sun or Moon glow
+      ctx.save();
+      if (!isNight && (gType === 'clear' || gType === 'partly')) {
+        const sunGrad = ctx.createRadialGradient(width * 0.82, height * 0.16, 8, width * 0.82, height * 0.16, 110);
+        sunGrad.addColorStop(0, 'rgba(255, 235, 130, 0.45)');
+        sunGrad.addColorStop(1, 'rgba(255, 235, 130, 0)');
+        ctx.fillStyle = sunGrad;
+        ctx.beginPath();
+        ctx.arc(width * 0.82, height * 0.16, 110, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isNight) {
+        ctx.fillStyle = 'rgba(255, 250, 210, 0.35)';
+        ctx.beginPath();
+        ctx.arc(width * 0.82, height * 0.16, 24, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Drifting Clouds
+      ctx.fillStyle = isNight ? 'rgba(180, 200, 235, 0.06)' : 'rgba(255, 255, 255, 0.08)';
+      for (const c of bgClouds) {
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+        ctx.arc(c.x + c.r * 0.7, c.y + 6, c.r * 0.75, 0, Math.PI * 2);
+        ctx.arc(c.x - c.r * 0.7, c.y + 8, c.r * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Rain / Snow particles
+      if (gType === 'rain') {
+        ctx.strokeStyle = 'rgba(160, 215, 255, 0.25)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (const p of bgPrecip) {
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - 4, p.y + 14);
+        }
+        ctx.stroke();
+      } else if (gType === 'snow') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        for (const p of bgPrecip) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Subtle dark scrim so gameplay elements pop sharply
+      ctx.fillStyle = 'rgba(8, 12, 20, 0.42)';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+
+      // Background Weather + News Panel (positioned cleanly behind play area)
+      drawBgWeatherAndNewsPanel();
+    }
+
+    function truncateText(text, maxWidth) {
+      if (ctx.measureText(text).width <= maxWidth) return text;
+      let t = text;
+      while (t.length > 4 && ctx.measureText(t + '…').width > maxWidth) {
+        t = t.slice(0, -1);
+      }
+      return t + '…';
+    }
+
+    function drawBgWeatherAndNewsPanel() {
+      ctx.save();
+      const panelX = 12;
+      const panelW = width - 24;
+      // Place gently in the lower-mid background area (below bricks, above paddle)
+      const panelY = height * 0.62;
+      const panelH = 104;
+
+      ctx.fillStyle = 'rgba(10, 15, 26, 0.45)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(panelX, panelY, panelW, panelH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      // Real-time Weather Row (Gunpo & Chuncheon)
+      const g = weatherState.gunpo;
+      const c = weatherState.chuncheon;
+      const gIcon = g.icon || '⛅';
+      const cIcon = c.icon || '⛅';
+
+      ctx.font = `bold ${Math.max(11, Math.round(width * 0.031))}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(150, 225, 255, 0.85)';
+      const weatherLine = `${gIcon} 군포 ${g.temp}°C ${g.desc}   |   ${cIcon} 춘천 ${c.temp}°C ${c.desc}`;
+      ctx.fillText(truncateText(weatherLine, panelW - 20), panelX + 12, panelY + 22);
+
+      // Divider
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.beginPath();
+      ctx.moveTo(panelX + 10, panelY + 31);
+      ctx.lineTo(panelX + panelW - 10, panelY + 31);
+      ctx.stroke();
+
+      // Today's 3 News Headlines (1 line each, changes every stage!)
+      const stageNews = getStageNews(level);
+      const newsFontSize = Math.max(10.5, Math.round(width * 0.028));
+      ctx.font = `${newsFontSize}px sans-serif`;
+      ctx.fillStyle = 'rgba(230, 238, 250, 0.72)';
+
+      for (let i = 0; i < 3; i++) {
+        const line = `📰 ${stageNews[i]}`;
+        ctx.fillText(truncateText(line, panelW - 22), panelX + 12, panelY + 51 + i * 20);
+      }
+
+      ctx.restore();
+    }
+
+    function drawBrick(b) {
+      ctx.save();
+      const r = b.style === 'hangul' ? 3 : (level >= 3 ? 4 : 6);
+
+      // Base fill
+      ctx.fillStyle = b.hitFlash > 0 ? '#FFFFFF' : b.color;
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, r);
+      ctx.fill();
+
+      // Stage 3+ Enhanced Visual Styles
+      if (level >= 3) {
+        // Glossy top highlight bevel
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+        ctx.beginPath();
+        ctx.roundRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h * 0.36, 2);
+        ctx.fill();
+
+        // Bottom inner shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.fillRect(b.x + 1, b.y + b.h - 3, b.w - 2, 2.5);
+
+        // Neon or Armored border
+        if (b.maxHp >= 2) {
+          ctx.strokeStyle = b.maxHp === 3 ? '#FFFFFF' : 'rgba(255, 255, 255, 0.75)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(b.x + 0.8, b.y + 0.8, b.w - 1.6, b.h - 1.6, r);
+          ctx.stroke();
+
+          // Crack line if damaged
+          if (b.hp < b.maxHp) {
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(b.x + b.w * 0.25, b.y + 2);
+            ctx.lineTo(b.x + b.w * 0.52, b.y + b.h * 0.55);
+            ctx.lineTo(b.x + b.w * 0.75, b.y + b.h - 2);
+            ctx.stroke();
+          }
+        } else if (b.style === 'neon' || b.style === 'cyber' || b.style === 'rainbow') {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      } else if (b.style === 'hangul') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h * 0.3);
+      }
+
+      ctx.restore();
+    }
+
+    function drawGift(g) {
+      ctx.save();
+      const gx = g.x + Math.sin(g.wobble) * 3;
+      const gy = g.y;
+
+      // Gift box
+      ctx.fillStyle = g.type.color;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(gx - g.w / 2, gy - g.h / 2, g.w, g.h, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Ribbon highlight
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+      ctx.fillRect(gx - g.w / 2 + 2, gy - g.h / 2 + 2, g.w - 4, 4);
+
+      // Label
+      ctx.fillStyle = '#0D1117';
+      ctx.font = `bold ${Math.max(10, Math.round(g.h * 0.55))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(g.type.label, gx, gy + 1);
+      ctx.restore();
+    }
+
+    // =========================
+    // 8. Cute Hula Dance Animals (Mouse, Dog, Horse, Rabbit) - 7 Seconds!
+    // =========================
+    function drawHulaAnimal(kind, cx, cy, scale, phase) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(scale, scale);
+
+      const hipSway = Math.sin(phase) * 9;
+      const bounce = Math.abs(Math.cos(phase)) * 6;
+      const armWave = Math.sin(phase * 1.2) * 0.45;
+      ctx.translate(0, -bounce);
+
+      // Legs
+      ctx.strokeStyle = '#4E342E';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-7 + hipSway * 0.3, 24);
+      ctx.lineTo(-9, 42);
+      ctx.moveTo(7 + hipSway * 0.3, 24);
+      ctx.lineTo(9, 42);
+      ctx.stroke();
+
+      // Body color per animal
+      const colors = {
+        mouse:  { body: '#B0BEC5', ear: '#90A4AE', inner: '#FFAB91', lei: '#FF4081' },
+        dog:    { body: '#FFCC80', ear: '#A1887F', inner: '#FFAB91', lei: '#FF9100' },
+        horse:  { body: '#A1887F', ear: '#6D4C41', inner: '#D7CCC8', lei: '#FFEB3B' },
+        rabbit: { body: '#FFFFFF', ear: '#F5F5F5', inner: '#F48FB1', lei: '#E040FB' }
+      }[kind];
+
+      // Waving Hula Arms
+      ctx.strokeStyle = colors.body;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      // Left arm waving up/side
+      ctx.moveTo(-14, 2);
+      ctx.quadraticCurveTo(-26, -4 + Math.sin(phase) * 10, -32, -10 + Math.cos(phase) * 10);
+      // Right arm waving opposite
+      ctx.moveTo(14, 2);
+      ctx.quadraticCurveTo(26, -4 - Math.sin(phase) * 10, 32, -10 - Math.cos(phase) * 10);
+      ctx.stroke();
+
+      // Torso
+      ctx.fillStyle = colors.body;
+      ctx.beginPath();
+      ctx.ellipse(hipSway * 0.25, 10, 15, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Grass Hula Skirt (sways strongly with hips!)
+      ctx.save();
+      ctx.translate(hipSway * 0.5, 16);
+      ctx.rotate(Math.sin(phase) * 0.18);
+      for (let i = -5; i <= 5; i++) {
+        ctx.strokeStyle = i % 2 === 0 ? '#4CAF50' : '#8BC34A';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(i * 3, 0);
+        ctx.lineTo(i * 4.2 + Math.sin(phase + i * 0.3) * 3, 19);
+        ctx.stroke();
+      }
+      // Skirt waistband
+      ctx.fillStyle = '#FFEB3B';
+      ctx.fillRect(-16, -2, 32, 4);
+      ctx.restore();
+
+      // Flower Lei Necklace
+      for (let i = -3; i <= 3; i++) {
+        ctx.fillStyle = i % 2 === 0 ? colors.lei : '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(i * 4.2, -1 + Math.abs(i) * 1.2, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Head
+      ctx.save();
+      ctx.translate(0, -18);
+      ctx.rotate(Math.sin(phase) * 0.08);
+
+      // Ears by animal
+      if (kind === 'mouse') {
+        // Big round ears
+        for (const s of [-1, 1]) {
+          ctx.fillStyle = colors.ear;
+          ctx.beginPath(); ctx.arc(s * 14, -12, 10, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = colors.inner;
+          ctx.beginPath(); ctx.arc(s * 14, -12, 6, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (kind === 'dog') {
+        // Floppy ears
+        for (const s of [-1, 1]) {
+          ctx.fillStyle = colors.ear;
+          ctx.beginPath();
+          ctx.ellipse(s * 16, -2 + Math.sin(phase) * 2, 6, 12, s * 0.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === 'horse') {
+        // Pointy ears + mane tuft
+        for (const s of [-1, 1]) {
+          ctx.fillStyle = colors.ear;
+          ctx.beginPath();
+          ctx.moveTo(s * 8, -12); ctx.lineTo(s * 14, -24); ctx.lineTo(s * 2, -15);
+          ctx.closePath(); ctx.fill();
+        }
+        ctx.fillStyle = '#4E342E';
+        ctx.beginPath(); ctx.ellipse(0, -15, 6, 5, 0, 0, Math.PI * 2); ctx.fill();
+      } else if (kind === 'rabbit') {
+        // Tall rabbit ears
+        for (const s of [-1, 1]) {
+          ctx.fillStyle = colors.ear;
+          ctx.beginPath(); ctx.ellipse(s * 7, -24, 5, 15, s * 0.12, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = colors.inner;
+          ctx.beginPath(); ctx.ellipse(s * 7, -24, 2.5, 10, s * 0.12, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // Face circle
+      ctx.fillStyle = colors.body;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 15, kind === 'horse' ? 17 : 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Snout for horse/dog
+      if (kind === 'horse' || kind === 'dog') {
+        ctx.fillStyle = '#FFE0B2';
+        ctx.beginPath(); ctx.ellipse(0, 6, 9, 6, 0, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Cute Eyes
+      ctx.fillStyle = '#212121';
+      ctx.beginPath(); ctx.arc(-5.5, -3, 2.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(5.5, -3, 2.3, 0, Math.PI * 2); ctx.fill();
+      // Eye sparkle
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath(); ctx.arc(-6.2, -3.8, 0.9, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(4.8, -3.8, 0.9, 0, Math.PI * 2); ctx.fill();
+
+      // Rosy Cheeks
+      ctx.fillStyle = 'rgba(255, 105, 135, 0.45)';
+      ctx.beginPath(); ctx.arc(-9.5, 2, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(9.5, 2, 3, 0, Math.PI * 2); ctx.fill();
+
+      // Nose & Smile
+      ctx.fillStyle = kind === 'rabbit' || kind === 'mouse' ? '#FF4081' : '#3E2723';
+      ctx.beginPath(); ctx.arc(0, 2, 2.5, 0, Math.PI * 2); ctx.fill();
+
+      ctx.strokeStyle = '#3E2723';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 4.5, 4, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+
+      // Mouse whiskers
+      if (kind === 'mouse') {
+        ctx.strokeStyle = '#546E7A';
+        ctx.lineWidth = 1;
+        for (const s of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(s * 7, 2); ctx.lineTo(s * 17, 0);
+          ctx.moveTo(s * 7, 4); ctx.lineTo(s * 17, 6);
+          ctx.stroke();
+        }
+      }
+
+      // Cute flower on ear
+      ctx.fillStyle = '#FF4081';
+      ctx.beginPath(); ctx.arc(11, -11, 3.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFEB3B';
+      ctx.beginPath(); ctx.arc(11, -11, 1.5, 0, Math.PI * 2); ctx.fill();
+
+      ctx.restore(); // head
+      ctx.restore(); // animal
+    }
+
+    function drawHulaCelebration(isAllClear) {
+      ctx.save();
+      // Tropical sunset backdrop overlay
+      const grad = ctx.createLinearGradient(0, height * 0.2, 0, height * 0.88);
+      grad.addColorStop(0, 'rgba(18, 12, 38, 0.88)');
+      grad.addColorStop(0.6, 'rgba(35, 20, 55, 0.90)');
+      grad.addColorStop(1, 'rgba(15, 55, 45, 0.92)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(12, height * 0.18, width - 24, height * 0.68, 20);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Title
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFD700';
+      ctx.font = `bold ${Math.round(width * 0.072)}px sans-serif`;
+      ctx.fillText(isAllClear ? '🏆 ALL CLEAR! 10단계 정복!' : `🎉 LEVEL ${level} CLEAR!`, width / 2, height * 0.26);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `${Math.round(width * 0.038)}px sans-serif`;
+      ctx.fillText('🌺 귀여운 친구들의 축하 훌라춤! 🌺', width / 2, height * 0.315);
+
+      // Floating musical notes
+      const notes = ['♪', '♫', '🌺', '✨'];
+      ctx.font = `${Math.round(width * 0.05)}px sans-serif`;
+      for (let i = 0; i < 6; i++) {
+        const nx = width * (0.14 + i * 0.14) + Math.sin(animClock * 3 + i) * 12;
+        const ny = height * 0.38 + Math.cos(animClock * 2.5 + i * 1.3) * 16;
+        ctx.fillStyle = 'rgba(255, 235, 130, 0.85)';
+        ctx.fillText(notes[i % notes.length], nx, ny);
+      }
+
+      // Sand beach floor
+      ctx.fillStyle = '#FBC02D';
+      ctx.beginPath();
+      ctx.ellipse(width / 2, height * 0.66, width * 0.42, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Draw 4 Cute Hula Animals (쥐, 개, 말, 토끼)
+      const animals = [
+        { kind: 'mouse',  name: '쥐',   x: width * 0.20 },
+        { kind: 'dog',    name: '개',   x: width * 0.40 },
+        { kind: 'horse',  name: '말',   x: width * 0.60 },
+        { kind: 'rabbit', name: '토끼', x: width * 0.80 }
+      ];
+      const animalScale = Math.min(1.05, width / 400);
+      const baseY = height * 0.56;
+
+      animals.forEach((a, idx) => {
+        drawHulaAnimal(a.kind, a.x, baseY, animalScale, animClock * 7.5 + idx * 0.85);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `bold ${Math.round(width * 0.035)}px sans-serif`;
+        ctx.fillText(a.name, a.x, baseY + 58 * animalScale);
+      });
+
+      // Countdown or Restart prompt
+      if (isAllClear) {
+        ctx.fillStyle = '#69F0AE';
+        ctx.font = `bold ${Math.round(width * 0.045)}px sans-serif`;
+        ctx.fillText('화면을 터치하면 1단계부터 다시 시작!', width / 2, height * 0.79);
+      } else {
+        const sec = Math.max(1, Math.ceil(celebrationTimer));
+        ctx.fillStyle = '#00E5FF';
+        ctx.font = `bold ${Math.round(width * 0.048)}px sans-serif`;
+        ctx.fillText(`다음 판(${level + 1}단계)까지 ${sec}초...`, width / 2, height * 0.77);
+
+        // Progress bar
+        const barW = width * 0.6;
+        const barX = (width - barW) / 2;
+        const barY = height * 0.80;
+        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+        ctx.beginPath(); ctx.roundRect(barX, barY, barW, 8, 4); ctx.fill();
+        ctx.fillStyle = '#00E5FF';
+        ctx.beginPath(); ctx.roundRect(barX, barY, barW * (1 - celebrationTimer / 7.0), 8, 4); ctx.fill();
+
+        // Small Skip button
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.font = `${Math.round(width * 0.032)}px sans-serif`;
+        ctx.textAlign = 'right';
+        ctx.fillText('바로 다음 판 ▶', width - 24, height * 0.845);
+      }
+
+      ctx.restore();
+    }
+
+    function drawOverlay(title, subtitle, extra = '') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(5, 8, 16, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(20, height * 0.37, width - 40, extra ? 132 : 108, 16);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.4)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `bold ${Math.round(width * 0.072)}px sans-serif`;
+      ctx.fillText(title, width / 2, height * 0.37 + 44);
+
+      if (extra) {
+        ctx.fillStyle = '#FFD54F';
+        ctx.font = `bold ${Math.round(width * 0.038)}px sans-serif`;
+        ctx.fillText(extra, width / 2, height * 0.37 + 76);
+      }
+
+      ctx.fillStyle = '#B0BEC5';
+      ctx.font = `${Math.round(width * 0.038)}px sans-serif`;
+      ctx.fillText(subtitle, width / 2, height * 0.37 + (extra ? 108 : 82));
+      ctx.restore();
+    }
+
+    function render(now) {
+      const dt = lastTime === 0 ? 0 : Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      updatePhysics(dt);
+
+      ctx.save();
+      if (shakeTime > 0) {
+        ctx.translate((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6);
+      }
+
+      // 1. Live Weather & News Background
+      drawWeatherBackground();
+
+      // 2. Top HUD Bar
+      const topLimit = Math.max(58, height * 0.082);
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.75)';
+      ctx.fillRect(0, 0, width, topLimit);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.beginPath(); ctx.moveTo(0, topLimit); ctx.lineTo(width, topLimit); ctx.stroke();
+
+      const hudY = topLimit * 0.64;
+      const hudSize = Math.max(13, Math.round(width * 0.04));
+      ctx.font = `bold ${hudSize}px sans-serif`;
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#00E5FF';
+      ctx.fillText(`LV.${level}/${maxLevel}`, 12, hudY);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(`SCORE ${score}`, width * 0.47, hudY);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#FF5252';
+      ctx.fillText('♥'.repeat(lives), width - 48, hudY);
+
+      // Active Ball Count & Paddle Buff badge
+      if (balls.length > 1 || paddle.buffLabel) {
+        ctx.font = `bold ${Math.max(11, Math.round(width * 0.03))}px sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#FFD700';
+        let info = '';
+        if (balls.length > 1) info += `⚪ ×${balls.length}  `;
+        if (paddle.buffLabel) info += `✨ ${paddle.buffLabel} (${Math.ceil(paddle.buffTimer)}s)`;
+        ctx.fillText(info.trim(), 12, topLimit + 18);
+      }
+
+      // Stage 3+ Top Chamber Hint
+      if (level >= 3 && state === STATE.READY) {
+        ctx.fillStyle = 'rgba(0, 229, 255, 0.25)';
+        ctx.font = `bold ${Math.max(11, Math.round(width * 0.03))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('▲ 공을 위 공간으로 보내면 자동 연속 파괴! ▲', width / 2, topLimit + 38);
+      }
+
+      // 3. Bottom 1/3 Touch Drag Zone subtle indicator
+      const dragZoneY = height * (2 / 3);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.14)';
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(0, dragZoneY);
+      ctx.lineTo(width, dragZoneY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (state === STATE.READY) {
+        ctx.fillStyle = 'rgba(0, 229, 255, 0.05)';
+        ctx.fillRect(0, dragZoneY, width, height - dragZoneY);
+        ctx.fillStyle = 'rgba(0, 229, 255, 0.45)';
+        ctx.font = `${Math.max(11, Math.round(width * 0.03))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('◀ 하단 1/3 어디서든 드래그하여 슬라이더 이동 ▶', width / 2, height - 18);
+      }
+      ctx.restore();
+
+      // 4. Bricks
+      for (const b of bricks) {
+        if (b.hp > 0) drawBrick(b);
+      }
+
+      // 5. Falling Gifts
+      for (const g of gifts) {
+        drawGift(g);
+      }
+
+      // 6. Particles
+      for (const p of particles) {
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      }
+      ctx.globalAlpha = 1;
+
+      // 7. Paddle (Neon Glow Bar)
+      ctx.save();
+      const pGrad = ctx.createLinearGradient(paddle.x, paddle.y, paddle.x, paddle.y + paddle.h);
+      pGrad.addColorStop(0, paddle.buffLabel === 'BAR FULL!' ? '#FFF176' : '#00E5FF');
+      pGrad.addColorStop(1, paddle.buffLabel === 'BAR FULL!' ? '#FFB300' : '#00838F');
+      ctx.fillStyle = pGrad;
+      ctx.shadowColor = paddle.buffLabel === 'BAR FULL!' ? '#FFD700' : '#00E5FF';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.roundRect(paddle.x, paddle.y, paddle.w, paddle.h, paddle.h / 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 8. Balls + Trails
+      for (const ball of balls) {
+        if (level >= 3 && ball.trail.length > 1) {
+          for (let i = 0; i < ball.trail.length; i++) {
+            const t = ball.trail[i];
+            ctx.fillStyle = `rgba(0, 229, 255, ${(i + 1) / (ball.trail.length * 3.5)})`;
+            ctx.beginPath();
+            ctx.arc(t.x, t.y, ballRadius * ((i + 1) / ball.trail.length) * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, ballRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 9. Floating Popups
+      for (const pop of popups) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, pop.life);
+        ctx.fillStyle = pop.color;
+        ctx.font = `bold ${Math.max(13, Math.round(width * 0.038))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.restore();
+      }
+
+      // 10. State Overlays
+      if (state === STATE.READY) {
+        drawOverlay(`LEVEL ${level}`, '터치 / 클릭 / 스페이스바로 시작', STAGE_NAMES[level]);
+      } else if (state === STATE.LEVEL_CLEAR) {
+        drawHulaCelebration(false);
+      } else if (state === STATE.ALL_CLEAR) {
+        drawHulaCelebration(true);
+      } else if (state === STATE.GAME_OVER) {
+        drawOverlay('GAME OVER', '터치해서 처음부터 다시 시작', `최종 점수: ${score}`);
+      }
+
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
 
     function resize() {
       const rect = container.getBoundingClientRect();
@@ -96,278 +1707,13 @@
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      paddle.w = width * 0.24;
-      paddle.h = Math.max(12, height * 0.018);
-      ball.r = Math.max(7, width * 0.022);
-
+      ballRadius = Math.max(6.5, width * 0.02);
       setupLevel(level);
     }
 
-    function setupLevel(targetLevel) {
-      level = targetLevel;
-      const baseSpeed = height * 0.45;
-      ball.speed = baseSpeed * (1 + (level - 1) * 0.12);
-
-      paddle.x = (width - paddle.w) / 2;
-      paddle.y = height - Math.max(75, height * 0.11);
-
-      bricks = [];
-      const cols = 6;
-      const rows = Math.min(6, 4 + Math.floor((level - 1) / 4));
-      const padding = Math.max(6, width * 0.015);
-      const topOffset = Math.max(76, height * 0.11);
-      const brickW = (width - padding * (cols + 1)) / cols;
-      const brickH = Math.max(22, height * 0.032);
-
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          bricks.push({
-            x: padding + c * (brickW + padding),
-            y: topOffset + r * (brickH + padding),
-            w: brickW,
-            h: brickH,
-            color: ROW_COLORS[r % ROW_COLORS.length],
-            alive: true
-          });
-        }
-      }
-
-      resetBallOnPaddle();
-      state = STATE.READY;
-    }
-
-    function resetBallOnPaddle() {
-      ball.x = paddle.x + paddle.w / 2;
-      ball.y = paddle.y - ball.r - 2;
-      const launchAngle = (30 * Math.PI) / 180;
-      ball.vx = ball.speed * Math.sin(launchAngle);
-      ball.vy = -ball.speed * Math.cos(launchAngle);
-    }
-
-    function movePaddleTo(clientX) {
-      const rect = canvas.getBoundingClientRect();
-      const x = clientX - rect.left;
-      const half = paddle.w / 2;
-      const clamped = Math.max(half, Math.min(width - half, x));
-      paddle.x = clamped - half;
-      if (state === STATE.READY) {
-        ball.x = paddle.x + paddle.w / 2;
-      }
-    }
-
-    function handleActionStart(clientX) {
-      if (state === STATE.READY) {
-        state = STATE.PLAYING;
-        lastTime = performance.now();
-      } else if (state === STATE.LEVEL_CLEAR) {
-        setupLevel(level + 1);
-      } else if (state === STATE.GAME_OVER || state === STATE.ALL_CLEAR) {
-        lives = 3;
-        score = 0;
-        setupLevel(1);
-      } else if (state === STATE.PLAYING && clientX !== undefined) {
-        movePaddleTo(clientX);
-      }
-    }
-
-    // Pointer / Touch / Mouse events
-    let isPointerDown = false;
-
-    canvas.addEventListener('pointerdown', (e) => {
-      isPointerDown = true;
-      handleActionStart(e.clientX);
-    });
-
-    canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'mouse' || isPointerDown) {
-        if (state === STATE.PLAYING || state === STATE.READY) {
-          movePaddleTo(e.clientX);
-        }
-      }
-    });
-
-    window.addEventListener('pointerup', () => {
-      isPointerDown = false;
-    });
-
-    // Keyboard controls for Windows
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
-      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
-      if (e.key === ' ' || e.key === 'Enter') {
-        e.preventDefault();
-        handleActionStart();
-      }
-    });
-
-    window.addEventListener('keyup', (e) => {
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
-      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
-    });
-
-    function updatePhysics(dt) {
-      // Keyboard paddle movement
-      const keySpeed = width * 1.1;
-      if (keys.left) paddle.x = Math.max(0, paddle.x - keySpeed * dt);
-      if (keys.right) paddle.x = Math.min(width - paddle.w, paddle.x + keySpeed * dt);
-
-      if (state === STATE.READY) {
-        ball.x = paddle.x + paddle.w / 2;
-        return;
-      }
-      if (state !== STATE.PLAYING) return;
-
-      ball.x += ball.vx * dt;
-      ball.y += ball.vy * dt;
-
-      // Left/Right wall
-      if (ball.x - ball.r < 0) {
-        ball.x = ball.r;
-        ball.vx = Math.abs(ball.vx);
-      } else if (ball.x + ball.r > width) {
-        ball.x = width - ball.r;
-        ball.vx = -Math.abs(ball.vx);
-      }
-
-      // Top wall (below HUD)
-      const topLimit = Math.max(54, height * 0.075);
-      if (ball.y - ball.r < topLimit) {
-        ball.y = topLimit + ball.r;
-        ball.vy = Math.abs(ball.vy);
-      }
-
-      // Paddle collision
-      if (
-        ball.vy > 0 &&
-        ball.y + ball.r >= paddle.y &&
-        ball.y - ball.r <= paddle.y + paddle.h &&
-        ball.x >= paddle.x - ball.r &&
-        ball.x <= paddle.x + paddle.w + ball.r
-      ) {
-        const hitPos = Math.max(-1, Math.min(1, (ball.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2)));
-        const maxAngle = (60 * Math.PI) / 180;
-        const bounceAngle = hitPos * maxAngle;
-        ball.vx = ball.speed * Math.sin(bounceAngle);
-        ball.vy = -ball.speed * Math.cos(bounceAngle);
-        ball.y = paddle.y - ball.r;
-      }
-
-      // Brick collision
-      for (const b of bricks) {
-        if (!b.alive) continue;
-        const closestX = Math.max(b.x, Math.min(ball.x, b.x + b.w));
-        const closestY = Math.max(b.y, Math.min(ball.y, b.y + b.h));
-        const dx = ball.x - closestX;
-        const dy = ball.y - closestY;
-
-        if (dx * dx + dy * dy <= ball.r * ball.r) {
-          if (Math.abs(dx) > Math.abs(dy)) {
-            ball.vx = -ball.vx;
-          } else {
-            ball.vy = -ball.vy;
-          }
-          b.alive = false;
-          score += 10 * level;
-          break;
-        }
-      }
-
-      // Clear check
-      if (bricks.every((b) => !b.alive)) {
-        state = level >= maxLevel ? STATE.ALL_CLEAR : STATE.LEVEL_CLEAR;
-        return;
-      }
-
-      // Bottom out check
-      if (ball.y - ball.r > height) {
-        lives--;
-        if (lives <= 0) {
-          state = STATE.GAME_OVER;
-        } else {
-          resetBallOnPaddle();
-          state = STATE.READY;
-        }
-      }
-    }
-
-    function drawRoundRect(x, y, w, h, r, color) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, r);
-      ctx.fill();
-    }
-
-    function drawOverlay(title, subtitle) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.fillRect(0, height * 0.4, width, height * 0.22);
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = `bold ${Math.round(width * 0.075)}px sans-serif`;
-      ctx.fillText(title, width / 2, height * 0.5);
-
-      ctx.fillStyle = '#CCCCCC';
-      ctx.font = `${Math.round(width * 0.042)}px sans-serif`;
-      ctx.fillText(subtitle, width / 2, height * 0.5 + Math.round(width * 0.085));
-    }
-
-    function render(now) {
-      const dt = lastTime === 0 ? 0 : Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-
-      updatePhysics(dt);
-
-      // Background
-      ctx.fillStyle = '#121212';
-      ctx.fillRect(0, 0, width, height);
-
-      // HUD
-      const hudY = Math.max(36, height * 0.05);
-      const hudSize = Math.max(15, Math.round(width * 0.045));
-      ctx.font = `bold ${hudSize}px sans-serif`;
-      ctx.fillStyle = '#FFFFFF';
-
-      ctx.textAlign = 'left';
-      ctx.fillText(`LV.${level} / ${maxLevel}`, 16, hudY);
-
-      ctx.textAlign = 'center';
-      ctx.fillText(`SCORE: ${score}`, width / 2, hudY);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#FF5252';
-      ctx.fillText('♥'.repeat(lives), width - 16, hudY);
-
-      // Bricks
-      for (const b of bricks) {
-        if (b.alive) {
-          drawRoundRect(b.x, b.y, b.w, b.h, 5, b.color);
-        }
-      }
-
-      // Paddle
-      drawRoundRect(paddle.x, paddle.y, paddle.w, paddle.h, paddle.h / 2, '#00E5FF');
-
-      // Ball
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
-      ctx.fill();
-
-      // State Overlay
-      if (state === STATE.READY) {
-        drawOverlay(`LEVEL ${level}`, '클릭 / 터치 / 스페이스바로 시작');
-      } else if (state === STATE.LEVEL_CLEAR) {
-        drawOverlay(`LEVEL ${level} CLEAR!`, '클릭 / 터치해서 다음 레벨로');
-      } else if (state === STATE.GAME_OVER) {
-        drawOverlay('GAME OVER', '클릭 / 터치해서 처음부터 다시 시작');
-      } else if (state === STATE.ALL_CLEAR) {
-        drawOverlay('ALL CLEAR!', '10단계 모두 완료! 클릭해 재시작');
-      }
-
-      requestAnimationFrame(render);
-    }
-
     window.addEventListener('resize', resize);
+    fetchLiveWeather();
+    fetchLiveNews();
     resize();
     requestAnimationFrame(render);
   </script>
