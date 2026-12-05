@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#121212" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="벽돌깨기" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <title>벽돌깨기 (10단계)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #090909;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    #gameContainer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 500px;
+      background-color: #121212;
+      box-shadow: 0 0 30px rgba(0, 0, 0, 0.8);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameContainer">
+    <canvas id="gameCanvas"></canvas>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('gameContainer');
+
+    const STATE = {
+      READY: 'READY',
+      PLAYING: 'PLAYING',
+      LEVEL_CLEAR: 'LEVEL_CLEAR',
+      GAME_OVER: 'GAME_OVER',
+      ALL_CLEAR: 'ALL_CLEAR'
+    };
+
+    const ROW_COLORS = [
+      '#FF5252', '#FF9800', '#FFEB3B', '#4CAF50', '#448AFF', '#AB47BC'
+    ];
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+
+    let state = STATE.READY;
+    let level = 1;
+    const maxLevel = 10;
+    let lives = 3;
+    let score = 0;
+
+    const paddle = { x: 0, y: 0, w: 0, h: 14 };
+    const ball = { x: 0, y: 0, r: 9, vx: 0, vy: 0, speed: 0 };
+    let bricks = [];
+    let lastTime = 0;
+
+    // Keyboard state for Windows testing
+    const keys = { left: false, right: false };
+
+    function resize() {
+      const rect = container.getBoundingClientRect();
+      width = rect.width;
+      height = rect.height;
+      dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      paddle.w = width * 0.24;
+      paddle.h = Math.max(12, height * 0.018);
+      ball.r = Math.max(7, width * 0.022);
+
+      setupLevel(level);
+    }
+
+    function setupLevel(targetLevel) {
+      level = targetLevel;
+      const baseSpeed = height * 0.45;
+      ball.speed = baseSpeed * (1 + (level - 1) * 0.12);
+
+      paddle.x = (width - paddle.w) / 2;
+      paddle.y = height - Math.max(75, height * 0.11);
+
+      bricks = [];
+      const cols = 6;
+      const rows = Math.min(6, 4 + Math.floor((level - 1) / 4));
+      const padding = Math.max(6, width * 0.015);
+      const topOffset = Math.max(76, height * 0.11);
+      const brickW = (width - padding * (cols + 1)) / cols;
+      const brickH = Math.max(22, height * 0.032);
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          bricks.push({
+            x: padding + c * (brickW + padding),
+            y: topOffset + r * (brickH + padding),
+            w: brickW,
+            h: brickH,
+            color: ROW_COLORS[r % ROW_COLORS.length],
+            alive: true
+          });
+        }
+      }
+
+      resetBallOnPaddle();
+      state = STATE.READY;
+    }
+
+    function resetBallOnPaddle() {
+      ball.x = paddle.x + paddle.w / 2;
+      ball.y = paddle.y - ball.r - 2;
+      const launchAngle = (30 * Math.PI) / 180;
+      ball.vx = ball.speed * Math.sin(launchAngle);
+      ball.vy = -ball.speed * Math.cos(launchAngle);
+    }
+
+    function movePaddleTo(clientX) {
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const half = paddle.w / 2;
+      const clamped = Math.max(half, Math.min(width - half, x));
+      paddle.x = clamped - half;
+      if (state === STATE.READY) {
+        ball.x = paddle.x + paddle.w / 2;
+      }
+    }
+
+    function handleActionStart(clientX) {
+      if (state === STATE.READY) {
+        state = STATE.PLAYING;
+        lastTime = performance.now();
+      } else if (state === STATE.LEVEL_CLEAR) {
+        setupLevel(level + 1);
+      } else if (state === STATE.GAME_OVER || state === STATE.ALL_CLEAR) {
+        lives = 3;
+        score = 0;
+        setupLevel(1);
+      } else if (state === STATE.PLAYING && clientX !== undefined) {
+        movePaddleTo(clientX);
+      }
+    }
+
+    // Pointer / Touch / Mouse events
+    let isPointerDown = false;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      isPointerDown = true;
+      handleActionStart(e.clientX);
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' || isPointerDown) {
+        if (state === STATE.PLAYING || state === STATE.READY) {
+          movePaddleTo(e.clientX);
+        }
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      isPointerDown = false;
+    });
+
+    // Keyboard controls for Windows
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        handleActionStart();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+    });
+
+    function updatePhysics(dt) {
+      // Keyboard paddle movement
+      const keySpeed = width * 1.1;
+      if (keys.left) paddle.x = Math.max(0, paddle.x - keySpeed * dt);
+      if (keys.right) paddle.x = Math.min(width - paddle.w, paddle.x + keySpeed * dt);
+
+      if (state === STATE.READY) {
+        ball.x = paddle.x + paddle.w / 2;
+        return;
+      }
+      if (state !== STATE.PLAYING) return;
+
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+
+      // Left/Right wall
+      if (ball.x - ball.r < 0) {
+        ball.x = ball.r;
+        ball.vx = Math.abs(ball.vx);
+      } else if (ball.x + ball.r > width) {
+        ball.x = width - ball.r;
+        ball.vx = -Math.abs(ball.vx);
+      }
+
+      // Top wall (below HUD)
+      const topLimit = Math.max(54, height * 0.075);
+      if (ball.y - ball.r < topLimit) {
+        ball.y = topLimit + ball.r;
+        ball.vy = Math.abs(ball.vy);
+      }
+
+      // Paddle collision
+      if (
+        ball.vy > 0 &&
+        ball.y + ball.r >= paddle.y &&
+        ball.y - ball.r <= paddle.y + paddle.h &&
+        ball.x >= paddle.x - ball.r &&
+        ball.x <= paddle.x + paddle.w + ball.r
+      ) {
+        const hitPos = Math.max(-1, Math.min(1, (ball.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2)));
+        const maxAngle = (60 * Math.PI) / 180;
+        const bounceAngle = hitPos * maxAngle;
+        ball.vx = ball.speed * Math.sin(bounceAngle);
+        ball.vy = -ball.speed * Math.cos(bounceAngle);
+        ball.y = paddle.y - ball.r;
+      }
+
+      // Brick collision
+      for (const b of bricks) {
+        if (!b.alive) continue;
+        const closestX = Math.max(b.x, Math.min(ball.x, b.x + b.w));
+        const closestY = Math.max(b.y, Math.min(ball.y, b.y + b.h));
+        const dx = ball.x - closestX;
+        const dy = ball.y - closestY;
+
+        if (dx * dx + dy * dy <= ball.r * ball.r) {
+          if (Math.abs(dx) > Math.abs(dy)) {
+            ball.vx = -ball.vx;
+          } else {
+            ball.vy = -ball.vy;
+          }
+          b.alive = false;
+          score += 10 * level;
+          break;
+        }
+      }
+
+      // Clear check
+      if (bricks.every((b) => !b.alive)) {
+        state = level >= maxLevel ? STATE.ALL_CLEAR : STATE.LEVEL_CLEAR;
+        return;
+      }
+
+      // Bottom out check
+      if (ball.y - ball.r > height) {
+        lives--;
+        if (lives <= 0) {
+          state = STATE.GAME_OVER;
+        } else {
+          resetBallOnPaddle();
+          state = STATE.READY;
+        }
+      }
+    }
+
+    function drawRoundRect(x, y, w, h, r, color) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      ctx.fill();
+    }
+
+    function drawOverlay(title, subtitle) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.fillRect(0, height * 0.4, width, height * 0.22);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `bold ${Math.round(width * 0.075)}px sans-serif`;
+      ctx.fillText(title, width / 2, height * 0.5);
+
+      ctx.fillStyle = '#CCCCCC';
+      ctx.font = `${Math.round(width * 0.042)}px sans-serif`;
+      ctx.fillText(subtitle, width / 2, height * 0.5 + Math.round(width * 0.085));
+    }
+
+    function render(now) {
+      const dt = lastTime === 0 ? 0 : Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      updatePhysics(dt);
+
+      // Background
+      ctx.fillStyle = '#121212';
+      ctx.fillRect(0, 0, width, height);
+
+      // HUD
+      const hudY = Math.max(36, height * 0.05);
+      const hudSize = Math.max(15, Math.round(width * 0.045));
+      ctx.font = `bold ${hudSize}px sans-serif`;
+      ctx.fillStyle = '#FFFFFF';
+
+      ctx.textAlign = 'left';
+      ctx.fillText(`LV.${level} / ${maxLevel}`, 16, hudY);
+
+      ctx.textAlign = 'center';
+      ctx.fillText(`SCORE: ${score}`, width / 2, hudY);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#FF5252';
+      ctx.fillText('♥'.repeat(lives), width - 16, hudY);
+
+      // Bricks
+      for (const b of bricks) {
+        if (b.alive) {
+          drawRoundRect(b.x, b.y, b.w, b.h, 5, b.color);
+        }
+      }
+
+      // Paddle
+      drawRoundRect(paddle.x, paddle.y, paddle.w, paddle.h, paddle.h / 2, '#00E5FF');
+
+      // Ball
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // State Overlay
+      if (state === STATE.READY) {
+        drawOverlay(`LEVEL ${level}`, '클릭 / 터치 / 스페이스바로 시작');
+      } else if (state === STATE.LEVEL_CLEAR) {
+        drawOverlay(`LEVEL ${level} CLEAR!`, '클릭 / 터치해서 다음 레벨로');
+      } else if (state === STATE.GAME_OVER) {
+        drawOverlay('GAME OVER', '클릭 / 터치해서 처음부터 다시 시작');
+      } else if (state === STATE.ALL_CLEAR) {
+        drawOverlay('ALL CLEAR!', '10단계 모두 완료! 클릭해 재시작');
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
